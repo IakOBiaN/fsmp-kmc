@@ -336,8 +336,8 @@ against an independent reimplementation of the packing rules, then runs the
 engine and the unit-cell optimizer on the small demonstration grid committed
 to the repository and compares the deterministic initial energy of the TMA
 HCP crystal with a pinned value. When the full TMA simple potential is
-present in `forcefields/`, the same check also runs against the published
-reference energy. The last block runs the quickstart configuration exactly as
+present in `forcefields/`, the same check also runs on it, against a pinned
+energy of its own. The last block runs the quickstart configuration exactly as
 it ships, so the first thing a new user tries is covered by the suite too.
 
 ## Repository layout
@@ -362,7 +362,7 @@ it ships, so the first thing a new user tries is covered by the suite too.
 | `Weighted_averages.h` | Time averaging of the run statistics. |
 | `write_xyz_file.h` | Trajectory and configuration output (XYZ). |
 | `random/` | SFMT random number generator (by Agner Fog). |
-| `samples/` | Example data shipped in every bundle: `models/` (atomistic `.xyz` and site `.site`, picked by a configuration's `molecule_model` key and drawn in all visual output), `cells/` (reference unit cells, what a configuration's `structure` key points at), `potentials/` (the small demonstration grid the quickstart runs on), and `projects/` (ready-to-open Studio projects: `TMA_quickstart` needs no download, the others reproduce the paper). |
+| `samples/` | Example data shipped in every bundle: `models/` (atomistic `.xyz` and site `.site`, picked by a configuration's `molecule_model` key and drawn in all visual output), `cells/` (reference unit cells, what a configuration's `structure` key points at), `potentials/` (the small demonstration grid the quickstart runs on), and `projects/` (ready-to-open Studio projects: `TMA_quickstart` needs no download, the others set up the systems of the paper). |
 | `molecule_model.h` | Loader of the molecule model. |
 | `forcefields/` | Numerical potential files (downloaded separately). |
 | `logo/` | Project logo, GitHub preview artwork and the graphical abstract. |
@@ -374,8 +374,10 @@ it ships, so the first thing a new user tries is covered by the suite too.
 
 ## Status
 
-Stable. The engine reproduces the published results, and every release ships
-ready-made archives for Windows, Linux and macOS (see
+Stable. The engine reproduces the published results qualitatively; since
+1.2.0, which corrected the tail correction, its energies differ from the
+published ones by small amounts (see [CHANGELOG.md](CHANGELOG.md)). Every
+release ships ready-made archives for Windows, Linux and macOS (see
 [Ready-made builds](#ready-made-builds-no-compiler-no-python)); the program
 itself is a single binary driven by text parameter files, and a parameter it
 cannot run with stops it at once, naming the file and the line. Every push is
