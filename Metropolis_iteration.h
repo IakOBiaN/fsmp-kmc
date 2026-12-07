@@ -57,26 +57,35 @@ int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vecto
       new_coordinates.stat_weight = weights_for_central_cell (new_coordinates.x, Lx);
     }
 
+		bool rejected = false;
 		for (int l = 0; l < nPart; l++)
       {
 				if (l == trialPart) {continue;}
-        if (HC_radius) {HC_radius = false; return 0;}
+        HC_radius = false;
 				old_EP = old_EP +  energies_and_forces(coordinates[trialPart], coordinates[l], Lx, Ly,beta, false);
+        HC_radius = false;
 				new_EP = new_EP + energies_and_forces(coordinates[l], new_coordinates, Lx, Ly, beta, false);
-				if (new_EP.energy >= (E_INF / beta)) {return 0;}
+				if (HC_radius || new_EP.energy >= (E_INF / beta))
+        {
+          rejected = true;
+          break;
+        }
       }
+    HC_radius = false;
 
     old_EP.energy += coordinates[trialPart].ex_field_coeff.energy;
     new_EP.energy += new_coordinates.ex_field_coeff.energy;
 		delta_EP.energy = new_EP.energy - old_EP.energy;
 
-		if(RanGen.Random() < exp(-delta_EP.energy*beta) && !HC_radius)
+		if(!rejected && RanGen.Random() < exp(-delta_EP.energy*beta))
       {
         for (int l = 0; l < nPart; l++)
           {
             if (l == trialPart){continue;}
             // Here we should calculate the pressure if the change is accepted
+            HC_radius = false;
             old_EP_Part = energies_and_forces(coordinates[trialPart], coordinates[l], Lx, Ly,beta, true);
+            HC_radius = false;
             new_EP_Part = energies_and_forces(coordinates[l], new_coordinates, Lx, Ly, beta, true);
             delta_EP = (new_EP_Part - old_EP_Part)/2.0;
             coordinates[l].en_and_pr = coordinates[l].en_and_pr + delta_EP;
