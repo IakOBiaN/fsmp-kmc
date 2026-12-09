@@ -1,61 +1,44 @@
+#include <algorithm>
+
+static int select_trial_particle(const vector <state> &coordinates, int nPart,
+                                 double beta, vector <double> &mob_histogram,
+                                 double &dt_out)
+{
+	double s = 0;
+	for (int mol = 0; mol < nPart; mol++)
+	{
+		s += (2.0 * coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy) * beta;
+	}
+	s /= nPart;
+
+	double sq = 0;
+	for (int mol = 0; mol < nPart; mol++)
+	{
+		sq += exp((2.0 * coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy) * beta - s);
+		mob_histogram[mol] = sq;
+	}
+	for (int mol = 0; mol < nPart; mol++)
+	{
+		mob_histogram[mol] /= sq;
+	}
+
+	double Rp = mob_histogram[nPart - 1] * RanGen.Random();
+	vector <double>::iterator it = upper_bound(mob_histogram.begin(), mob_histogram.begin() + nPart, Rp);
+	int idx = (int)(it - mob_histogram.begin());
+	if (idx >= nPart) { idx = nPart - 1; }
+
+	dt_out = exp(-s) / sq;
+	return idx;
+}
+
 double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &coordinates, double &dt, double &beta, int & /*iter*/, int &trialPart, bool findTrialPart, double &center_of_mass_x)
 {
-
-	//int trialPart = 0;
 	vector <double> mob_histogram(nPart);
-	double Rp;
 
 	if (findTrialPart)
 	{
-//		new_try:
-		double s = 0;
-		for(int mol = 0; mol < nPart; mol++)
-		{
-			s += (2.0*coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy)*beta;
-		}
-		s = s/nPart;
-
-		double sq = 0;
-		for(int mol = 0; mol < nPart; mol++)
-		{
-			sq += exp((2.0*coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy)*beta - s);
-			mob_histogram[mol] = sq;
-		}
-
-		for(int mol = 0; mol < nPart; mol++)
-		{
-			mob_histogram[mol] /= sq;
-		}
-
-		Rp = mob_histogram[nPart-1]*RanGen.Random();
-		if(Rp < mob_histogram[0]) {trialPart = 0;}
-			else
-	        {
-						int range = nPart/2;
-						int point = range;
-						do {
-							if(range > 1) {range = range/2;}
-							if (Rp > mob_histogram[point])
-							{
-								point = point + range;
-							}
-							else
-							{
-								point = point - range;
-							}
-							if (point < 0)
-							{
-									point = 0;
-									break;
-							}
-							if (point >= nPart)
-							{
-									point = nPart - 1;
-									break;
-							}
-						} while(!(Rp >= mob_histogram[point-1] && Rp < mob_histogram[point]));
-						trialPart = point;
-					}
+		double unused_dt = 0;
+		trialPart = select_trial_particle(coordinates, nPart, beta, mob_histogram, unused_dt);
 	}
 
 	state new_coordinates = coordinates[trialPart]; // Make a clone of trail particle
@@ -106,56 +89,7 @@ for (int l = 0; l < nPart; l++)
 		center_of_mass_x += (new_coordinates.x - coordinates[trialPart].x) / nPart;
 		coordinates[trialPart] = new_coordinates;
 
-//		new_try2:
-		double s = 0;
-		for(int mol = 0; mol < nPart; mol++)
-		{
-//			s += 2.0*coordinates[mol].en_and_pr.energy*beta;
-			s += (2.0*coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy)*beta;
-		}
-		s = s/nPart;
-
-		double sq = 0;
-		for(int mol = 0; mol < nPart; mol++)
-		{
-			sq += exp((2.0*coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy)*beta - s);
-			mob_histogram[mol] = sq;
-		}
-		for(int mol = 0; mol < nPart; mol++)
-		{
-			mob_histogram[mol] /= sq;
-		}
-
-		Rp = mob_histogram[nPart-1]*RanGen.Random();
-		if(Rp < mob_histogram[0]) {trialPart = 0;}
-			else
-	        {
-						int range = nPart/2;
-						int point = range;
-						do {
-							if(range > 1) {range = range/2;}
-							if (Rp > mob_histogram[point])
-							{
-								point = point + range;
-							}
-							else
-							{
-								point = point - range;
-							}
-							if (point < 0)
-							{
-									point = 0;
-									break;
-							}
-							if (point >= nPart)
-							{
-									point = nPart - 1;
-									break;
-							}
-						} while(!(Rp >= mob_histogram[point-1] && Rp < mob_histogram[point]));
-						trialPart = point;
-					}
-		dt = exp(-s)/sq;
+		trialPart = select_trial_particle(coordinates, nPart, beta, mob_histogram, dt);
   }
   HC_radius = false;
   return dt;
