@@ -7,29 +7,20 @@ void energy_calculation(const state &molA, const state &molB, double & /*Lx*/, d
 	double dist_n; // Float index in the numerical potential
 	int dist,a1,a2; // indexes in the numerical potential array
 	double ang1,ang2;
-	double dang = dist_x/r;	// Calculate the cosine of the angle between OX and distance vector
-
 	double u_cut = 0;
 	double u_before_cut = 0;
 
-	if (dist_y<0) {dang=-acos(dang)/PI*180.0;} else {dang=acos(dang)/PI*180.0;}
+	double dang = atan2(dist_y, dist_x) * (180.0 / PI);
 	ang1 = ang_molA - dang;
 	ang2 = ang_molB - dang;
-	// Reduce the orientation into the stored angular range. For an unfolded grid that is
-	// [0, 360); for a grid folded to the molecule's symmetry period it is [0, ff_fold_deg),
-	// which is equivalent by that rotational symmetry.
-	if (ff_fold_deg >= 359.999)
-	{
-		if (ang1 < 0) {ang1 += 360.0;}
-		if (ang2 < 0) {ang2 += 360.0;}
-		if (ang1 > 359.95) {ang1 -= 360.0;}
-		if (ang2 > 359.95) {ang2 -= 360.0;}
-	}
-	else
-	{
-		ang1 = fmod(ang1, ff_fold_deg); if (ang1 < 0) {ang1 += ff_fold_deg;}
-		ang2 = fmod(ang2, ff_fold_deg); if (ang2 < 0) {ang2 += ff_fold_deg;}
-	}
+	// Reduce the orientation into [0, ff_fold_deg), wrapping values at the
+	// upper boundary to 0 so interpolation stays within [0, ff_nang - 1].
+	ang1 = fmod(ang1, ff_fold_deg);
+	if (ang1 < 0) {ang1 += ff_fold_deg;}
+	if (ang1 >= ff_fold_deg || (int)(ang1 / da) >= ff_nang - 1) {ang1 = 0.0;}
+	ang2 = fmod(ang2, ff_fold_deg);
+	if (ang2 < 0) {ang2 += ff_fold_deg;}
+	if (ang2 >= ff_fold_deg || (int)(ang2 / da) >= ff_nang - 1) {ang2 = 0.0;}
 	dist_n = (r - min_dist) / dr;
 	dist = (int)(dist_n + 0.5);
 	a1 = (int)((ang1 / da) + 0.5);
@@ -107,13 +98,13 @@ results energies_and_forces(const state &molA, const state &molB, double &Lx, do
 				dist_y_2 = dist_y*dist_y;
 				if (dist_y_2 > max_dist_2) {continue;}
 				r2 = dist_x_2 + dist_y_2;
-				if (r2 < min_dist_2)
+				if (r2 <= min_dist_2)
 				{
 					en_and_press.energy += E_INF/beta;
 					HC_radius = true;
 					break;
 				}
-				if (r2 > min_dist_2 && r2 <= max_dist_2)
+				if (r2 <= max_dist_2)
 				{
 					r = sqrt(r2);
 					double t_U;
