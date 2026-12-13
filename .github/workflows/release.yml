@@ -95,6 +95,9 @@ jobs:
 
   # Built inside an ubuntu:22.04 container (glibc 2.35) so the frozen Studio
   # runs on Ubuntu 22.04+ after the ubuntu-22.04 runner image retires.
+  # Python 3.12 comes from the deadsnakes PPA rather than actions/setup-python,
+  # because container jobs mount the host's Ubuntu 24.04 toolcache (glibc 2.39)
+  # at /__t and ignore job-level RUNNER_TOOL_CACHE overrides.
   linux:
     needs: version-check
     runs-on: ubuntu-latest
@@ -102,23 +105,23 @@ jobs:
       image: ubuntu:22.04
     env:
       DEBIAN_FRONTEND: noninteractive
-      # Isolate from the host's Ubuntu 24.04 toolcache (glibc 2.39).
-      RUNNER_TOOL_CACHE: /tmp/toolcache
     steps:
-      - name: System toolchain and runtime libraries
+      - name: System toolchain, Python 3.12 and runtime libraries
         run: |
-          mkdir -p "$RUNNER_TOOL_CACHE"
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git g++ libsqlite3-0 \
+            ca-certificates git g++ gnupg software-properties-common \
             libegl1 libgl1 libxkbcommon0 libglib2.0-0 libfontconfig1 \
             libdbus-1-3 libxrender1
+          add-apt-repository -y ppa:deadsnakes/ppa
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3.12 python3.12-venv libpython3.12
+          python3.12 -m venv /opt/venv
+          /opt/venv/bin/python --version
+          echo "/opt/venv/bin" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@v6
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
 
       - name: Build static engine binaries
         run: |
