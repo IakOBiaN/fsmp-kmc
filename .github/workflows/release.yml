@@ -93,16 +93,32 @@ jobs:
           name: bundle-windows-x86_64
           path: dist/fsmp-kmc-*.zip
 
-  # Pinned to the oldest supported runner on purpose: a PyInstaller build
-  # needs the user's glibc to be at least as new as the builder's, so
-  # building on 22.04 (glibc 2.35) lets the Studio run on Ubuntu 22.04+.
-  # The 22.04 image retires in April 2027; move this job into an
-  # ubuntu:22.04 container before September 2026 (deprecation start).
+  # Built inside an ubuntu:22.04 container (glibc 2.35) so the frozen Studio
+  # runs on Ubuntu 22.04+ after the ubuntu-22.04 runner image retires.
   linux:
     needs: version-check
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      # Isolate from the host's Ubuntu 24.04 toolcache (glibc 2.39).
+      RUNNER_TOOL_CACHE: /tmp/toolcache
     steps:
+      - name: System toolchain and runtime libraries
+        run: |
+          mkdir -p "$RUNNER_TOOL_CACHE"
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git g++ libsqlite3-0 \
+            libegl1 libgl1 libxkbcommon0 libglib2.0-0 libfontconfig1 \
+            libdbus-1-3 libxrender1
+
       - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
 
       - name: Build static engine binaries
         run: |
@@ -117,15 +133,6 @@ jobs:
           cd tests
           ../fsmp hcp_small.txt > release_smoke.log
           python3 check_energy.py release_smoke.log ${{ env.HCP_SMALL_ENERGY }} 0.001
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-
-      # PySide6 needs the Qt runtime libraries even to be imported, which
-      # PyInstaller does while analyzing
-      - name: Qt runtime libraries
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0
 
       - name: Build the bundle (Studio + engine + data)
         run: |
