@@ -337,8 +337,14 @@ engine and the unit-cell optimizer on the small demonstration grid committed
 to the repository and compares the deterministic initial energy of the TMA
 HCP crystal with a pinned value. When the full TMA simple potential is
 present in `forcefields/`, the same check also runs on it, against a pinned
-energy of its own. The last block runs the quickstart configuration exactly as
-it ships, so the first thing a new user tries is covered by the suite too.
+energy of its own. The suite also runs the quickstart configuration exactly
+as shipped and checks that the engine rejects invalid parameters.
+
+The pair virial tests compare analytical derivatives of the interpolated
+potential with symmetric strains of the cell along each axis. They check
+that exchanging the two molecules leaves the virial unchanged and that
+incremental updates after Metropolis and kMC moves agree with a full
+recalculation.
 
 ## Repository layout
 
@@ -352,7 +358,7 @@ it ships, so the first thing a new user tries is covered by the suite too.
 | `Makefile` | Build helper: the program, the converter, and the tests. |
 | `includes.h` | Master list of headers pulled into `program_body.cpp`. |
 | `version.h` | The single source of the project version (`--version`, the Studio, bundle names). |
-| `energies_and_forces_numerical.h` | Intermolecular potential evaluated from the precalculated numerical grid (interpolation, tail correction, hard-core cutoff). |
+| `energies_and_forces_numerical.h` | Pair energy and diagonal virial from the interpolated potential, including the cutoff correction. The pair derivative holds the damping coefficients fixed. |
 | `interpolation.h`, `read_forcefield.h` | Grid interpolation and loading of the binary numerical potential. |
 | `fields.h` | Damping field, external field, and the pressure change across the gas-solid interface. |
 | `Rosenbluth_iteration.h`, `Metropolis_iteration.h` | Kinetic Monte Carlo (Rosenbluth) and Metropolis moves. |

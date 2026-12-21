@@ -19,6 +19,9 @@
 8. The quickstart: the configuration a first-time user runs, exactly as
    shipped, on the demonstration potential that ships with it. Half a
    minute, and it pins the initial energy of its cell.
+9. The parser refuses invalid configurations.
+10. Check the pair virial against symmetric strains and compare incremental
+    Metropolis and kMC updates with a full recomputation.
 
 The engine is built once with -ffp-contract=off so the optimizer trajectory
 (and its pin) is reproducible across compilers. Override the compiler with
@@ -104,7 +107,7 @@ for pattern in ("0_*.xyz", "0_*.cell", "1_*.xyz", "2_*.dat"):
     for stray in TESTS.glob(pattern):
         stray.unlink()
 
-print("== [1/9] pack_forcefield round-trip on a synthetic grid ==", flush=True)
+print("== [1/10] pack_forcefield round-trip on a synthetic grid ==", flush=True)
 compile_cpp(TESTS.parent / "tools" / "pack_forcefield.cpp",
             BUILD / ("pack" + EXE), "-Wall", "-Wextra")
 run([sys.executable, "test_pack_roundtrip.py", BUILD / ("pack" + EXE), BUILD])
@@ -112,27 +115,27 @@ run([sys.executable, "test_pack_roundtrip.py", BUILD / ("pack" + EXE), BUILD])
 compile_cpp(TESTS.parent / "fsmp.cpp", BUILD / ("fsmp" + EXE),
             "-ffp-contract=off")
 
-print("== [2/9] the engine reports its version ==", flush=True)
+print("== [2/10] the engine reports its version ==", flush=True)
 version = subprocess.run([str(BUILD / ("fsmp" + EXE)), "--version"],
                          cwd=TESTS, capture_output=True, text=True)
 if version.returncode != 0 or not version.stdout.startswith("FSMP-kMC "):
     sys.exit(f"--version failed: {version.stdout}{version.stderr}")
 print(version.stdout.strip())
 
-print("== [3/9] engine on the small committed grid ==", flush=True)
+print("== [3/10] engine on the small committed grid ==", flush=True)
 pin(engine("hcp_small.txt", "hcp_small.log"), -61.5091, 0.001)
 
-print("== [4/9] engine on the full TMA simple potential ==", flush=True)
+print("== [4/10] engine on the full TMA simple potential ==", flush=True)
 if (TESTS.parent / "forcefields" / "TMA_simple_2020.v2.bin").is_file():
     pin(engine("hcp_full.txt", "hcp_full.log"), -62.5926, 0.001)
 else:
     print("SKIP: forcefields/TMA_simple_2020.v2.bin not present")
 
-print("== [5/9] unit-cell optimizer on the small committed grid ==", flush=True)
+print("== [5/10] unit-cell optimizer on the small committed grid ==", flush=True)
 pin(engine("optimize_small.txt", "optimize_small.log"), -61.928, 0.05,
     "Final energy per molecule:")
 
-print("== [6/9] unit-cell optimizer from an overlapping start ==", flush=True)
+print("== [6/10] unit-cell optimizer from an overlapping start ==", flush=True)
 pin(engine("optimize_overlap.txt", "optimize_overlap.log"), -61.928, 0.05,
     "Final energy per molecule:")
 
@@ -140,7 +143,7 @@ pin(engine("optimize_overlap.txt", "optimize_overlap.log"), -61.928, 0.05,
 # too: the shipped configuration, from the repository root as its own
 # comment says, on the demonstration grid that ships next to it. Its output
 # files land in the working directory, so they are cleared around the run.
-print("== [7/9] the optimized cell is written and can be run again ==", flush=True)
+print("== [7/10] the optimized cell is written and can be run again ==", flush=True)
 OPT_CELL = TESTS / "0_optimize_small.cell"
 if not OPT_CELL.is_file():
     sys.exit(f"FAIL: the optimizer did not write {OPT_CELL.name}")
@@ -155,7 +158,7 @@ for i, line in enumerate(reuse):
 (BUILD / "reuse.txt").write_text("\n".join(reuse) + "\n")
 pin(engine("build/reuse.txt", "reuse.log"), -61.917, 0.05)
 
-print("== [8/9] the quickstart configuration, as shipped ==", flush=True)
+print("== [8/10] the quickstart configuration, as shipped ==", flush=True)
 QUICKSTART_OUTPUT = ("quickstart_0_unit_cell.xyz", "quickstart_1_trajectory.xyz",
                      "quickstart_2_statistics.dat")
 for name in QUICKSTART_OUTPUT:
@@ -169,7 +172,7 @@ for name in QUICKSTART_OUTPUT:
 # A parameter file that parses but cannot be run with must stop the program
 # at once, naming the key and the line, instead of producing NaNs or looping
 # forever hours into a run.
-print("== [9/9] the engine refuses impossible parameters ==", flush=True)
+print("== [9/10] the engine refuses impossible parameters ==", flush=True)
 rejected({"temp_from": "nan"}, "is not a finite number")
 rejected({"um_to": "inf"}, "is not a finite number")
 rejected({"nSteps": "3000000000"}, "does not fit in a 32-bit integer")
@@ -186,5 +189,10 @@ rejected({"structure": "build/missing.cell"}, "cannot open the unit cell file")
 rejected({"structure": "build/bad.cell"}, "expected 2 molecules, the file ends after 1")
 # nSteps itself fits in an int, but nSteps x 264 particles does not
 rejected({"nSteps": "10000000"}, "iterations, which does not fit")
+
+print("== [10/10] pair virials and MC updates ==", flush=True)
+compile_cpp(TESTS / "test_virial.cpp", BUILD / ("test_virial" + EXE),
+            "-ffp-contract=off", "-Wall", "-Wextra")
+run([BUILD / ("test_virial" + EXE)])
 
 print("ALL TESTS PASSED")

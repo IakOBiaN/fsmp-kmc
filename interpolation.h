@@ -1,68 +1,78 @@
-class coord {
-public:
-   double x;
-   double y;
-   double z;
+// Partial derivatives in J/mol per angstrom and per radian. The angular
+// derivative is the sum of both partials: rotating the line of centres
+// changes both tabulated angles by the same amount.
+struct GridGradient {
+    double radial;
+    double angular;
 };
-class ver {
-public:
-    double value;
-    coord place;
-};
-double interpolation(double dist_n, double ang1, double ang2, double beta) {
-                double d_x, d_y, d_z, energy_interpol;
-                ver v_000, v_010, v_100, v_110, v_001, v_011, v_101, v_111;
-                int temp_dist,temp_ang1,temp_ang2;
-                coord v_find;
-                temp_dist = (int)(dist_n);
-                temp_ang1 = (int)(ang1 / da);
-                temp_ang2 = (int)(ang2 / da);
-                v_000.place.x = temp_dist;
-                v_000.place.y = temp_ang1;
-                v_000.place.z = temp_ang2;
-                v_010.place.x = temp_dist;
-                v_010.place.y = temp_ang1 + 1;
-                v_010.place.z = temp_ang2;
-                v_100.place.x = temp_dist + 1;
-                v_100.place.y = temp_ang1;
-                v_100.place.z = temp_ang2;
-                v_110.place.x = temp_dist + 1;
-                v_110.place.y = temp_ang1 + 1;
-                v_110.place.z = temp_ang2;
-                v_001.place.x = temp_dist;
-                v_001.place.y = temp_ang1;
-                v_001.place.z = temp_ang2 + 1;
-                v_011.place.x = temp_dist;
-                v_011.place.y = temp_ang1 + 1;
-                v_011.place.z = temp_ang2 + 1;
-                v_101.place.x = temp_dist + 1;
-                v_101.place.y = temp_ang1;
-                v_101.place.z = temp_ang2 + 1;
-                v_111.place.x = temp_dist + 1;
-                v_111.place.y = temp_ang1 + 1;
-                v_111.place.z = temp_ang2 + 1;
-                v_find.x = dist_n;
-                v_find.y = ang1 / da;
-                v_find.z = ang2 / da;
-                v_000.value = FF(v_000.place.x, v_000.place.y, v_000.place.z);
-                v_010.value = FF(v_010.place.x, v_010.place.y, v_010.place.z);
-                v_100.value = FF(v_100.place.x, v_100.place.y, v_100.place.z);
-                v_110.value = FF(v_110.place.x, v_110.place.y, v_110.place.z);
-                v_001.value = FF(v_001.place.x, v_001.place.y, v_001.place.z);
-                v_011.value = FF(v_011.place.x, v_011.place.y, v_011.place.z);
-                v_101.value = FF(v_101.place.x, v_101.place.y, v_101.place.z);
-                v_111.value = FF(v_111.place.x, v_111.place.y, v_111.place.z);
-                d_x = (v_find.x - v_001.place.x) / (v_101.place.x - v_001.place.x);
-                d_y = (v_find.y - v_000.place.y) / (v_010.place.y - v_000.place.y);
-                d_z = (v_find.z - v_000.place.z) / (v_001.place.z - v_000.place.z);
-                energy_interpol = ((v_000.value * (1 - d_x) + v_100.value * d_x) * (1 - d_y) + (v_010.value * (1 - d_x) + v_110.value * d_x) * d_y) * (1-d_z) + ((v_001.value * (1 - d_x) + v_101.value * d_x) * (1 - d_y) + (v_011.value * (1 - d_x) + v_111.value * d_x) * d_y) * d_z;
-                if ((v_000.value > 0) && (v_010.value > 0) && (v_100.value > 0) && (v_110.value > 0) && (v_001.value > 0) && (v_011.value > 0) && (v_101.value > 0) && (v_111.value > 0) && (energy_interpol < 0))
-                {
-                  energy_interpol = -energy_interpol;
-                }
-                if (energy_interpol > (E_INF / beta))
-                {
-                  energy_interpol = E_INF / beta;
-                }
-                return energy_interpol;
-                }
+
+inline double grid_mix(double a, double b, double t)
+{
+    return (1.0 - t) * a + t * b;
+}
+
+// At a grid plane the derivative jumps. Average the slopes of the two
+// adjoining cells, allowing for roundoff in the fractional grid index.
+const double knot_tolerance = 1e-10;
+template<class Sample>
+inline double angular_slope(int i, double fraction, double slope, Sample sample)
+{
+    if (fraction < knot_tolerance)
+    {
+        int left = (i == 0) ? ff_nang - 2 : i - 1;
+        return 0.5 * (slope + (sample(left + 1) - sample(left)));
+    }
+    if (1.0 - fraction < knot_tolerance)
+    {
+        int right = (i + 1 == ff_nang - 1) ? 0 : i + 1;
+        return 0.5 * (slope + (sample(right + 1) - sample(right)));
+    }
+    return slope;
+}
+
+// dist_n is in grid steps, ang1 and ang2 are already folded, in degrees.
+// The cutoff planes contribute angle derivatives only, since their radii
+// are fixed when differentiating the shifted potential.
+inline double interpolation(double dist_n, double ang1, double ang2, double beta,
+                            GridGradient *gradient = nullptr, bool fixed_radius = false)
+{
+    const int k = int(dist_n);
+    const int i = int(ang1 / da), j = int(ang2 / da);
+    const double t = dist_n - k, a = ang1 / da - i, b = ang2 / da - j;
+
+    // Interpolate distance first, then the two angles, in both MC paths.
+    auto at = [&](int u, int v) {
+        if (fixed_radius) return FF(k, u, v);
+        return grid_mix(FF(k, u, v), FF(k + 1, u, v), t);
+    };
+    const double u00 = at(i, j),     u10 = at(i + 1, j);
+    const double u01 = at(i, j + 1), u11 = at(i + 1, j + 1);
+    const double low = grid_mix(u00, u10, a), high = grid_mix(u01, u11, a);
+    const double energy = grid_mix(low, high, b);
+    const double cap = E_INF / beta;
+    if (energy >= cap)
+    {
+        if (gradient) *gradient = {0, 0};
+        return cap;
+    }
+    if (!gradient) return energy;
+
+    const double first = angular_slope(i, a, grid_mix(u10 - u00, u11 - u01, b),
+        [&](int u) { return grid_mix(at(u, j), at(u, j + 1), b); });
+    const double second = angular_slope(j, b, high - low,
+        [&](int v) { return grid_mix(at(i, v), at(i + 1, v), a); });
+    gradient->angular = (first + second) * (180.0 / (PI * da));
+    gradient->radial = 0;
+    if (!fixed_radius && k < cut_index)
+    {
+        auto plane = [&](int r) {
+            return grid_mix(grid_mix(FF(r, i, j), FF(r, i + 1, j), a),
+                            grid_mix(FF(r, i, j + 1), FF(r, i + 1, j + 1), a), b);
+        };
+        int lo = k, hi = k + 1;
+        if (t < knot_tolerance && lo > 0) --lo;
+        if (1.0 - t < knot_tolerance && hi < cut_index) ++hi;
+        gradient->radial = (plane(hi) - plane(lo)) / ((hi - lo) * dr);
+    }
+    return energy;
+}

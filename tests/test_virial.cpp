@@ -1,0 +1,177 @@
+// Exercise the same single translation unit as the command-line engine.
+#define main fsmp_main
+#include "../fsmp.cpp"
+#undef main
+
+static double inverse_rt = 1.0 / (300.0 * R);
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) { cerr << "FAIL: " << what << endl; exit(1); }
+}
+
+static void close_to(double value, double expected, double tolerance, const char *what)
+{
+    if (!(abs(value - expected) <= tolerance))
+    {
+        cerr << setprecision(15) << "FAIL: " << what << ", got " << value
+             << ", expected " << expected << " +/- " << tolerance << endl;
+        exit(1);
+    }
+}
+
+// Periodic in each angle and invariant under (a,b) -> (b+180,a+180).
+// The last two planes have different angle dependence to test the tail terms.
+static void synthetic_grid(int period)
+{
+    ff_fold_deg = period;
+    ff_nang = 13;
+    da = period / 12.0;
+    min_dist = 5;
+    dr = 0.5;
+    cut_index = 10;
+    max_dist = min_dist + cut_index * dr;
+    min_dist_2 = min_dist * min_dist;
+    max_dist_2 = max_dist * max_dist;
+    forcefield.assign((cut_index + 2) * ff_nang * ff_nang, 0);
+    for (int k = 0; k <= cut_index; ++k)
+        for (int i = 0; i < ff_nang; ++i)
+            for (int j = 0; j < ff_nang; ++j)
+            {
+                double a = (i % 12) * PI / 6, b = (j % 12) * PI / 6;
+                FF(k,i,j) = (k*k + 5) * (4 + sin(a) - sin(b)) + (k+3)*cos(a-b)
+                          + 0.1*k*k*k*cos(a)*cos(b);
+            }
+}
+
+// Differentiate the energy under an axial strain, scaling the periodic
+// images too. The molecular orientations and damping coefficients stay fixed.
+static void check_pair(double r, double a, double b, double ly = 60, double origin = 28)
+{
+    double lx = 60;
+    state A = {}, B = {};
+    A.x = origin; A.y = 1;
+    B.x = A.x + 0.6*r; B.y = A.y + 0.8*r;
+    const double direction = atan2(0.8, 0.6) * 180.0 / PI;
+    A.phi = a + direction; B.phi = b + direction;
+    A.damping_coeff = damping_field(A.x, lx);
+    B.damping_coeff = damping_field(B.x, lx);
+    auto energy = [&](double sx, double sy) {
+        state m = A, n = B;
+        m.x *= sx; n.x *= sx; m.y *= sy; n.y *= sy;
+        double x = lx*sx, y = ly*sy;
+        return energies_and_forces(m, n, x, y, inverse_rt, false).energy;
+    };
+    results v = energies_and_forces(A, B, lx, ly, inverse_rt, true);
+    results reverse = energies_and_forces(B, A, lx, ly, inverse_rt, true);
+    close_to(v.energy, energy(1,1), 1e-10, "energy-only path");
+    close_to(v.energy, reverse.energy, 1e-9, "exchange energy");
+    close_to(v.p_X, reverse.p_X, 1e-8, "exchange X");
+    close_to(v.p_Y, reverse.p_Y, 1e-8, "exchange Y");
+    const double h = 1e-7;
+    // At a knot a symmetric difference approaches the mean slope to O(h).
+    close_to(v.p_X, (energy(1-h,1) - energy(1+h,1))/(2*h), 0.002, "strain X");
+    close_to(v.p_Y, (energy(1,1-h) - energy(1,1+h))/(2*h), 0.002, "strain Y");
+    check(!HC_radius, "unexpected overlap in strain test");
+}
+
+static void check_limits()
+{
+    state a = {}, b = {};
+    double length = 60;
+    a.damping_coeff = b.damping_coeff = 1;
+    b.x = max_dist;
+    results v = energies_and_forces(a, b, length, length, inverse_rt, true);
+    check(v.energy == 0 && v.p_X == 0 && v.p_Y == 0, "cutoff");
+    b.x = min_dist;
+    v = energies_and_forces(a, b, length, length, inverse_rt, true);
+    check(HC_radius && v.energy == E_INF/inverse_rt && v.p_X == 0 && v.p_Y == 0, "hard core");
+    HC_radius = false;
+    b.damping_coeff = 0;
+    v = energies_and_forces(a, b, length, length, inverse_rt, true);
+    check(!HC_radius && v.energy == 0 && v.p_X == 0 && v.p_Y == 0, "zero damping");
+
+    // A clipped raw energy has zero slope, but its tail still varies with r.
+    for (int i = 0; i < ff_nang; ++i)
+        for (int j = 0; j < ff_nang; ++j)
+        {
+            FF(2,i,j) = 3*E_INF/inverse_rt;
+            FF(3,i,j) = 2*E_INF/inverse_rt;
+            FF(cut_index-1,i,j) = 0;
+            FF(cut_index,i,j) = 10;
+        }
+    b.x = 6.25;
+    b.damping_coeff = 0.5;
+    v = energies_and_forces(a, b, length, length, inverse_rt, true);
+    close_to(v.p_X, 0.5*b.x*10/dr, 1e-9, "tail on clipped plateau");
+    b.damping_coeff = 1;
+    v = energies_and_forces(a, b, length, length, inverse_rt, true);
+    check(v.energy == E_INF/inverse_rt && v.p_X == 0 && v.p_Y == 0, "total energy cap");
+}
+
+static void check_updates()
+{
+    read_forcefield("../samples/potentials/TMA_simple_2020_coarse_demo.v2.bin",
+                    forcefield, ff_nang, min_dist, max_dist, dr, da, ff_fold_deg);
+    min_dist_2 = min_dist*min_dist;
+    max_dist_2 = max_dist*max_dist;
+    cut_index = int(round((max_dist-min_dist)/dr));
+    vector<double> params;
+    read_cell_file("../samples/cells/TMA_HCP_simple_2020.cell", params);
+    uc_in_x = 12; uc_in_y = 4; free_space = 0.24;
+    lambda0 = sqrt(1.0/3); lambdam = 0; u_m = -10000;
+    delta = 2; delta_angle = 60;
+    int n = int(params[0])*uc_in_x*uc_in_y;
+    vector<state> c(n);
+    double lx, ly;
+    generate_elongated_cell(params, c, lx, ly);
+    PotentialEnergy(n, lx, ly, c, inverse_rt);
+    double cm = center_of_mass(n, c);
+    RanGen.RandomInit(12345);
+
+    auto recompute = [&]() {
+        vector<state> fresh = c;
+        PotentialEnergy(n, lx, ly, fresh, inverse_rt);
+        check(!HC_radius, "unexpected overlap after moves");
+        for (int i = 0; i < n; ++i)
+        {
+            const results &stored = c[i].en_and_pr, &full = fresh[i].en_and_pr;
+            close_to(stored.energy, full.energy, 1e-5, "updated energy");
+            close_to(stored.p_X, full.p_X, 1e-5, "updated X");
+            close_to(stored.p_Y, full.p_Y, 1e-5, "updated Y");
+        }
+    };
+    for (int i = 0; i < 500; ++i)
+        Metropolis_iteration(n, lx, ly, inverse_rt, c, true, cm);
+    check(ACCEPTANCE_RATIO_m[1] > 0 && ACCEPTANCE_RATIO_r[1] > 0, "Metropolis moves");
+    recompute();
+    int trial = 0, moves = 0;
+    double dt = 0;
+    for (int i = 0; i < 3000; ++i)
+    {
+        Rosenbluth_iteration(lx, ly, n, c, dt, inverse_rt, i, trial, i == 0, cm);
+        if (dt > 0) ++moves;
+    }
+    check(moves > 0, "kMC moves");
+    recompute();
+}
+
+int main()
+{
+    lambda0 = sqrt(1.0/3);
+    for (int period : {120, 360})
+    {
+        synthetic_grid(period);
+        check_pair(6.33, 0.47*da, 2.12*da);
+        check_pair(7.0, 2.23*da, 3.7*da);
+        check_pair(7.25, 0, -2.4*da);
+        check_pair(7.25, 3.6*da, 2*period);
+        check_pair(7.0, -period, 3*da);
+        check_pair(9.75, 1.8*da, 0);
+        check_pair(6.33, 0.47*da, 2.12*da, 60, 16); // transition zone
+        check_pair(7.21, 1.1*da, 7.4*da, 13); // two periodic images
+        check_limits();
+    }
+    check_updates();
+    cout << "OK  pair virials, symmetry, grid boundaries and MC updates" << endl;
+}

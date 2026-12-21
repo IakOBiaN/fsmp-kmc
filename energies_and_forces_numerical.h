@@ -1,161 +1,85 @@
-void energy_calculation(const state &molA, const state &molB, double & /*Lx*/, double & /*Ly*/, double &beta, double &r, double dist_x, double dist_y, double &en)
+inline double folded_angle(double angle)
 {
-	bool tail_correction = true; // Use or not the tail correction
-	bool interpol = true; // Use or not the interpolation procedure
-	double ang_molA = molA.phi;
-	double ang_molB = molB.phi;
-	double dist_n; // Float index in the numerical potential
-	int dist,a1,a2; // indexes in the numerical potential array
-	double ang1,ang2;
-	double u_cut = 0;
-	double u_before_cut = 0;
+    angle = fmod(angle, ff_fold_deg);
+    if (angle < 0) angle += ff_fold_deg;
+    // Roundoff at the upper endpoint must not put the next node off the grid.
+    return (angle >= ff_fold_deg || angle / da >= ff_nang - 1) ? 0.0 : angle;
+}
 
-	double dang = atan2(dist_y, dist_x) * (180.0 / PI);
-	ang1 = ang_molA - dang;
-	ang2 = ang_molB - dang;
-	// Reduce the orientation into [0, ff_fold_deg), wrapping values at the
-	// upper boundary to 0 so interpolation stays within [0, ff_nang - 1].
-	ang1 = fmod(ang1, ff_fold_deg);
-	if (ang1 < 0) {ang1 += ff_fold_deg;}
-	if (ang1 >= ff_fold_deg || (int)(ang1 / da) >= ff_nang - 1) {ang1 = 0.0;}
-	ang2 = fmod(ang2, ff_fold_deg);
-	if (ang2 < 0) {ang2 += ff_fold_deg;}
-	if (ang2 >= ff_fold_deg || (int)(ang2 / da) >= ff_nang - 1) {ang2 = 0.0;}
-	dist_n = (r - min_dist) / dr;
-	dist = (int)(dist_n + 0.5);
-	a1 = (int)((ang1 / da) + 0.5);
-	a2 = (int)((ang2 / da) + 0.5);
-	if(r <= min_dist) {en = (E_INF / beta) * molA.damping_coeff * molB.damping_coeff;}
-	else
-			{
-				if (r > max_dist) {en = 0;}
-					else
-							{
-								if (tail_correction)
-									{
-										if (interpol)
-										{
-											u_cut = interpolation((double)cut_index, ang1, ang2, beta);
-											u_before_cut = interpolation((double)(cut_index - 1), ang1, ang2, beta);
-											en = interpolation(dist_n, ang1, ang2, beta) - u_cut + (u_cut - u_before_cut) * (max_dist - r) / dr;
-										}
-										else
-										{
-											u_cut = FF(cut_index, a1, a2);
-											u_before_cut = FF(cut_index - 1, a1, a2);
-											en = FF(dist, a1, a2) - u_cut + (u_cut - u_before_cut) * (max_dist - r) / dr;
-										}
-									}
-								else
-									{
-										if (interpol)
-										{
-											en = interpolation(dist_n, ang1, ang2, beta);
-										}
-										else
-										{
-											en = FF(dist, a1, a2);
-										}
-									}
-								en = en * molA.damping_coeff * molB.damping_coeff;
-							}
-			}
+// Add the diagonal virial for this periodic image when requested. The
+// damping coefficients are held fixed for the intermolecular derivative.
+// The field gradients enter pressure_change_over_interface separately.
+inline void energy_calculation(const state &molA, const state &molB, double & /*Lx*/, double & /*Ly*/,
+                               double &beta, double &r, double x, double y, double &en,
+                               results *virial = nullptr)
+{
+    if (r <= min_dist)
+    {
+        en = (E_INF / beta) * molA.damping_coeff * molB.damping_coeff;
+        return;
+    }
+    if (r >= max_dist)
+    {
+        en = 0;
+        return;
+    }
+
+    const double direction = atan2(y, x) * (180.0 / PI);
+    const double a = folded_angle(molA.phi - direction);
+    const double b = folded_angle(molB.phi - direction);
+    GridGradient local, at_cut, before_cut;
+    const double cut = interpolation(cut_index, a, b, beta, virial ? &at_cut : nullptr, true);
+    const double prior = interpolation(cut_index - 1, a, b, beta, virial ? &before_cut : nullptr, true);
+    const double raw = interpolation((r - min_dist) / dr, a, b, beta, virial ? &local : nullptr);
+    const double shifted = raw - cut + (cut - prior) * (max_dist - r) / dr;
+    en = shifted * molA.damping_coeff * molB.damping_coeff;
+
+    if (virial)
+    {
+        // Both the cutoff energy and its radial slope depend on orientation.
+        const double radial = local.radial - (cut - prior) / dr;
+        const double angular = local.angular - at_cut.angular
+                             + (at_cut.angular - before_cut.angular) * (max_dist - r) / dr;
+        // W_ii = -r_i dU/dr_i. Both angles are phi - atan2(y,x), so
+        // their terms cancel in the trace but have opposite signs in X and Y.
+        const double cross = x * y * angular / (r * r);
+        const double damping = molA.damping_coeff * molB.damping_coeff;
+        virial->p_X -= damping * (x * x * radial / r + cross);
+        virial->p_Y -= damping * (y * y * radial / r - cross);
+    }
 }
 
 results energies_and_forces(const state &molA, const state &molB, double &Lx, double &Ly, double &beta, bool pressure_calc)
 {
-	results en_and_press;
-  if ((molA.damping_coeff == 0) || (molB.damping_coeff == 0))
-  {
-    return en_and_press;
-  }
-	double r;	// Distance between A and B molecules
-	double r2;	// Distance sqaured
-	double dist_x, dist_y;	// Distance between A and B molecules along x and y axies
-	double dist_x_2, dist_y_2;
-	double diff_delta = 0.01;
+    results total;
+    if (molA.damping_coeff == 0 || molB.damping_coeff == 0) return total;
 
-
-	double U = 0;
-	double pressure_X = 0, pressure_Y = 0;
-	state molB_clone = molB;
-
-	double dist_x_plus_delta, dist_y_plus_delta;
-	double t_U_delta;
-
-	for (int id = -1; id < 2; id++)
-	{
-		 if (HC_radius) {break;}
-		 molB_clone.x = molB.x + id*Lx;
-		 dist_x = molB_clone.x - molA.x;
-		 dist_x_2 = dist_x*dist_x;
-		 if (dist_x_2 > max_dist_2) {continue;}
-		 for (int jd = -1; jd < 2; jd++)
-		 {
-				if (HC_radius) {break;}
-				molB_clone.y = molB.y + jd*Ly;
-				dist_y = molB_clone.y - molA.y;
-				dist_y_2 = dist_y*dist_y;
-				if (dist_y_2 > max_dist_2) {continue;}
-				r2 = dist_x_2 + dist_y_2;
-				if (r2 <= min_dist_2)
-				{
-					en_and_press.energy += E_INF/beta;
-					HC_radius = true;
-					break;
-				}
-				if (r2 <= max_dist_2)
-				{
-					r = sqrt(r2);
-					double t_U;
-					energy_calculation(molA, molB_clone, Lx, Ly, beta, r, dist_x, dist_y, t_U);
-					U += t_U;
-					if (pressure_calc)
-					{
-						t_U_delta = 0;
-						molB_clone.x = molB_clone.x - diff_delta;
-						dist_x_plus_delta = molB_clone.x - molA.x;
-						r2 = dist_x_plus_delta*dist_x_plus_delta + dist_y*dist_y;
-						r = sqrt(r2);
-						molB_clone.damping_coeff = damping_field(molB_clone.x, Lx);
-						molB_clone.ex_field_coeff = external_field(molB_clone.x, Lx);
-						energy_calculation(molA, molB_clone, Lx, Ly, beta, r, dist_x_plus_delta, dist_y, t_U_delta);
-						pressure_X += -(t_U-t_U_delta)/diff_delta*dist_x;
-						molB_clone.x = molB_clone.x + diff_delta;
-						molB_clone.damping_coeff = damping_field(molB_clone.x, Lx);
-						molB_clone.ex_field_coeff = external_field(molB_clone.x, Lx);
-
-						t_U_delta = 0;
-						molB_clone.y = molB_clone.y - diff_delta;
-						dist_y_plus_delta = molB_clone.y - molA.y;
-						r2 = dist_x*dist_x + dist_y_plus_delta*dist_y_plus_delta;
-						r = sqrt(r2);
-						energy_calculation(molA, molB_clone, Lx, Ly, beta, r, dist_x, dist_y_plus_delta, t_U_delta);
-						pressure_Y += -(t_U-t_U_delta)/diff_delta*dist_y;
-						molB_clone.y = molB_clone.y + diff_delta;
-					}
-				}
-		 }
-	}
-	if (!HC_radius)
-	{
-		en_and_press.energy = U;
-		en_and_press.p_X = pressure_X;
-		en_and_press.p_Y = pressure_Y;
-		if(en_and_press.energy >= E_INF/beta)
-			{
-				en_and_press.energy = E_INF/beta;
-				en_and_press.p_X = 0;
-				en_and_press.p_Y = 0;
-			}
-	}
-	else
-  {
-    en_and_press.energy = E_INF/beta;
-    en_and_press.p_X = 0;
-    en_and_press.p_Y = 0;
-  }
-	return en_and_press;
+    for (int id = -1; id <= 1 && !HC_radius; ++id)
+    {
+        const double x = molB.x + id * Lx - molA.x;
+        if (x * x > max_dist_2) continue;
+        for (int jd = -1; jd <= 1; ++jd)
+        {
+            const double y = molB.y + jd * Ly - molA.y;
+            const double r2 = x * x + y * y;
+            if (r2 <= min_dist_2)
+            {
+                HC_radius = true;
+                break;
+            }
+            if (r2 > max_dist_2) continue;
+            double r = sqrt(r2), energy;
+            energy_calculation(molA, molB, Lx, Ly, beta, r, x, y, energy,
+                               pressure_calc ? &total : nullptr);
+            total.energy += energy;
+        }
+    }
+    if (HC_radius || total.energy >= E_INF / beta)
+    {
+        total.energy = E_INF / beta;
+        total.p_X = total.p_Y = 0;
+    }
+    return total;
 }
 
 int check_HC(const state &molA, const state &molB, double &Lx, double &Ly)
