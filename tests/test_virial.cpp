@@ -154,6 +154,34 @@ static void check_updates()
     }
     check(moves > 0, "kMC moves");
     recompute();
+
+    // Both directions of pressure balancing must preserve the X profile.
+    stabilization_mask = true;
+    generate_elongated_cell(params, c, lx, ly);
+    PotentialEnergy(n, lx, ly, c, inverse_rt);
+    check(mask_ready, "stabilization mask initialized");
+    for (int direction : {1, -1})
+    {
+        const double old_lx = lx, old_ly = ly, scale = 1 + direction * 0.00005;
+        const vector<state> before = c;
+        weighted_averages_in_central_cell(c, n, lx, ly);
+        pressure_balance_y(EN_AND_PR_counter.energy, 0, direction, lx, ly, n, c, inverse_rt);
+        check(lx == old_lx, "fixed Lx");
+        close_to(ly, old_ly * scale, 1e-12, "Ly correction");
+        for (int i = 0; i < n; ++i)
+        {
+            check(c[i].x == before[i].x, "fixed molecule X");
+            close_to(c[i].y, before[i].y * scale, 1e-12, "scaled molecule Y");
+        }
+        check(mask_cell_x == params[1], "fixed mask period X");
+        close_to(mask_cell_y, ly / uc_in_y, 1e-12, "scaled mask period Y");
+        for (size_t i = 0; i < mask_site_x.size(); ++i)
+        {
+            check(mask_site_x[i] == c[i].x, "fixed mask site X");
+            close_to(mask_site_y[i], c[i].y, 1e-12, "scaled mask site Y");
+        }
+        recompute();
+    }
 }
 
 int main()

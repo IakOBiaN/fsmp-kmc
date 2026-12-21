@@ -428,7 +428,7 @@ um_step = abs(um_step);
 								if (iter < 0.46*nIterEq && iter >= 0.25*nIterEq) { BALANCE_STEPS = 1000; }
 								if (iter >= 0.46*nIterEq) { BALANCE_STEPS = 2500; }
 */
-								pressure_balance_ratio(Energy, press_X, press_Y, Lx, Ly, nPart, coordinates, beta);
+								pressure_balance_y(Energy, press_X, press_Y, Lx, Ly, nPart, coordinates, beta);
 //								pressure_balance_ratio_analytical(Energy, press_X, delta_p_over_interface, gas_density, Lx, Ly, nPart, coordinates, beta);
                 if (constant_pressure)
                 {
