@@ -34,11 +34,28 @@ void pressure_balance_area(double Energy, double press_X, double press_Y, double
 			 cout << "Lx: " << Lx << " Ly: " << Ly << " density: " << nPart_in_central_cell*(1.0e+26)/(Lx/4.0*Ly)/N_a << " Um: " << u_m << endl;
 }
 
-void pressure_balance_y(double Energy, double press_X, double press_Y, double Lx, double &Ly, int &nPart, vector <state> &coordinates, double &beta)
+struct BalancePressures
+{
+    double virial_x, virial_y, analytical_x, gas; // full pressures in mN/m
+};
+
+// All inputs are averages over the same time window, before resizing.
+// The central and gas regions each occupy a quarter of the box.
+BalancePressures balance_pressures(double excess_x, double excess_y, double interface_force,
+                                   double central_count, double gas_count, double Lx, double Ly, double beta)
+{
+    const double scale = 4e23 / (N_a * Lx * Ly);
+    const double ideal = central_count / beta;
+    const double pg = gas_count * scale / beta;
+    return {(excess_x + ideal) * scale, (excess_y + ideal) * scale,
+            pg + interface_force * 1e23 / (N_a * Ly), pg};
+}
+
+void pressure_balance_y(const BalancePressures &p, double Lx, double &Ly, int &nPart, vector <state> &coordinates, double &beta)
 {
     // Keep the field profile and gas region along X fixed.
     const double dL = 0.00005 * Ly;
-    const double Ly_new = press_X < press_Y ? Ly + dL : Ly - dL;
+    const double Ly_new = p.analytical_x < p.virial_y ? Ly + dL : Ly - dL;
     const double scale_y = Ly_new / Ly;
     mask_rescale(1.0, scale_y);
     for (int i = 0; i < nPart; ++i)
@@ -49,10 +66,6 @@ void pressure_balance_y(double Energy, double press_X, double press_Y, double Lx
 
     // Refresh the field and mask contributions as well as pair energies and virials.
     PotentialEnergy(nPart, Lx, Ly, coordinates, beta);
-
-			 cout << "u: " << Energy/1000.0/nPart_in_central_cell << endl;
-			 cout << "pX: " << (1.0e+23*nPart_in_central_cell/(Lx/4.0*Ly)/N_a/beta) + press_X*(1.0/(Lx/4.0)/Ly*1e23)/N_a << " pY: " << (1.0e+23*nPart_in_central_cell/((Lx/4.0)*Ly)/N_a/beta) + press_Y*(1.0/(Lx/4.0)/Ly*1e23)/N_a << " avg_p: " << (1.0e+23*nPart_in_central_cell/((Lx/4.0)*Ly)/N_a/beta) + (press_X + press_Y)*(1.0/(Lx/4.0)/Ly*1e23)/N_a/2.0 << endl;
-			 cout << "Lx: " << Lx << " Ly: " << Ly << " density: " << nPart_in_central_cell*(1.0e+26)/(Lx/4.0*Ly)/N_a << " Um: " << u_m << endl;
 }
 
 void pressure_balance_ratio_analytical(double Energy, double press_X, double delta_p_over_interface, double gas_density, double &Lx, double &Ly, int &nPart, vector <state> &coordinates, double &beta)

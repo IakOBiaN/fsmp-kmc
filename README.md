@@ -112,6 +112,15 @@ elongated cell holds a crystal slab and a gas reservoir; the damping field
 λ(x) and the external field u<sub>ext</sub>(x) stabilize their coexistence
 over a wide range of temperature and pressure.</em></p>
 
+During relaxation the engine keeps the field profile and box length along X
+fixed. It expands Y by 0.005% when the full virial pressure along Y exceeds
+the gas pressure plus the pressure change across the interface (`P_X_an`).
+Otherwise it contracts Y by the same fraction. Each decision uses time
+averages from the same window, before resizing. The relaxation log reports
+`P_X_vir` and `P_Y_vir` including the ideal contribution, in mN/m. The
+directional virial columns in the final statistics table contain only
+the excess contributions.
+
 ## Requirements
 
 - A C++ compiler (clang++ is recommended). Nothing else: the engine has no

@@ -164,8 +164,17 @@ static void check_updates()
     {
         const double old_lx = lx, old_ly = ly, scale = 1 + direction * 0.00005;
         const vector<state> before = c;
-        weighted_averages_in_central_cell(c, n, lx, ly);
-        pressure_balance_y(EN_AND_PR_counter.energy, 0, direction, lx, ly, n, c, inverse_rt);
+        // Choose a virial X that would give the opposite correction.
+        // In units of RT per central area, Pg = 0.5 and the field adds 3.
+        const double rt = 1 / inverse_rt;
+        const double unit = rt * 1e23 / (N_a * (lx / 4) * ly);
+        const auto p = balance_pressures((1 + direction) * rt, (1 + direction * 0.25) * rt,
+                                         3 * rt / (lx / 4), 2.5, 0.5, lx, ly, inverse_rt);
+        close_to(p.gas, 0.5 * unit, 1e-12, "ideal gas pressure");
+        close_to(p.analytical_x, 3.5 * unit, 1e-12, "gas plus interface");
+        close_to(p.virial_x, (3.5 + direction) * unit, 1e-12, "full virial X");
+        close_to(p.virial_y, (3.5 + direction * 0.25) * unit, 1e-12, "full virial Y");
+        pressure_balance_y(p, lx, ly, n, c, inverse_rt);
         check(lx == old_lx, "fixed Lx");
         close_to(ly, old_ly * scale, 1e-12, "Ly correction");
         for (int i = 0; i < n; ++i)

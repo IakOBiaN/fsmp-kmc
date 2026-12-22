@@ -322,6 +322,7 @@ um_step = abs(um_step);
 	ACCEPTANCE_RATIO_m[0] = 0;  // rejected translations
 	ACCEPTANCE_RATIO_m[1] = 0; // accepted translations
 	int balanceEq = 0;
+	double balance_count = 0;
   double center_of_mass_x = 0;
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -404,6 +405,7 @@ um_step = abs(um_step);
 						Pt += dt;
 						sum_iterations += 1;
 						weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
+						balance_count += nPart_in_central_cell*dt;
 						Energy += EN_AND_PR_counter.energy*dt;
 						press_X += EN_AND_PR_counter.p_X*dt;
 						press_Y += EN_AND_PR_counter.p_Y*dt;
@@ -421,23 +423,21 @@ um_step = abs(um_step);
 								press_Y /= Pt;
 								delta_p_over_interface /= Pt;
 								gas_density /= Pt;
-/*
-								if (iter < 0.09*nIterEq && iter >= 0.05*nIterEq) { BALANCE_STEPS = 200; }
-								if (iter < 0.15*nIterEq && iter >= 0.09*nIterEq) { BALANCE_STEPS = 300; }
-								if (iter < 0.25*nIterEq && iter >= 0.15*nIterEq) { BALANCE_STEPS = 500; }
-								if (iter < 0.46*nIterEq && iter >= 0.25*nIterEq) { BALANCE_STEPS = 1000; }
-								if (iter >= 0.46*nIterEq) { BALANCE_STEPS = 2500; }
-*/
-								pressure_balance_y(Energy, press_X, press_Y, Lx, Ly, nPart, coordinates, beta);
-//								pressure_balance_ratio_analytical(Energy, press_X, delta_p_over_interface, gas_density, Lx, Ly, nPart, coordinates, beta);
+                balance_count /= Pt;
+                // gas_density still holds the mean gas molecule count here.
+                const auto p = balance_pressures(press_X, press_Y, delta_p_over_interface,
+                                                 balance_count, gas_density, Lx, Ly, beta);
+                cout << "u: " << Energy/1000.0/balance_count << endl;
+                cout << "Lx: " << Lx << " Ly: " << Ly << " density: " << balance_count*4e26/(Lx*Ly*N_a) << " Um: " << u_m << endl;
+                cout << "P_X_vir: " << p.virial_x << "\tP_Y_vir: " << p.virial_y << " mN/m" << endl;
+                cout << "P_X_an: " << p.analytical_x << " Gas phase pressure: " << p.gas << " mN/m" << endl;
+                pressure_balance_y(p, Lx, Ly, nPart, coordinates, beta);
                 if (constant_pressure)
                 {
                   um_tunning_to_constant_pressure(Energy, u_m, delta_p_over_interface, Lx, Ly, nPart, coordinates, beta);
                 }
 								AR_r = ACCEPTANCE_RATIO_r[1]/(ACCEPTANCE_RATIO_r[0]+ACCEPTANCE_RATIO_r[1]);
 								AR_m = ACCEPTANCE_RATIO_m[1]/(ACCEPTANCE_RATIO_m[0]+ACCEPTANCE_RATIO_m[1]);
-                cout << "P_X_vir: " << press_X*(1.0/(Lx/4.0)/Ly*1e23)/N_a << "\t" << "P_Y_vir: " << press_Y*(1.0/(Lx/4.0)/Ly*1e23)/N_a <<  endl;
-                cout << "P_X_an: " << (delta_p_over_interface*1e23/Ly/N_a) + R*temperature*gas_density/1000.0 << " Gas phase pressure: " << R*temperature*gas_density/1000.0 << endl;
 								cout << "AR_m: " << AR_m << " delta: " << delta << " AR_r: " << AR_r << " delta_ang: " << delta_angle << endl;
 								if (AR_r < 0.25 && delta_angle > 5.0)
 								{delta_angle -= 1.0;}
@@ -455,6 +455,7 @@ um_step = abs(um_step);
 								press_Y = 0;
 								delta_p_over_interface = 0;
 								gas_density = 0;
+								balance_count = 0;
 								balanceEq = 0;
 								ACCEPTANCE_RATIO_r[0] = 0;
 								ACCEPTANCE_RATIO_r[1] = 0;
