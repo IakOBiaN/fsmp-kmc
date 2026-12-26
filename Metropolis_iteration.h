@@ -1,3 +1,46 @@
+// Cheap exclusion for the elongated cell. Match the X projections and
+// strict cutoff in energies_and_forces, including both periodic images.
+inline bool skip_metropolis_pair(const state &a, const state &b, double lx)
+{
+    if (a.damping_coeff == 0 || b.damping_coeff == 0) return true;
+    const double dx = b.x - a.x;
+    const double left = b.x - lx - a.x, right = b.x + lx - a.x;
+    return dx*dx > max_dist_2 && left*left > max_dist_2 && right*right > max_dist_2;
+}
+
+static bool accept_metropolis_trial(const vector<state> &coordinates, int n, int trial,
+                                    const state &candidate, double &lx, double &ly, double &beta)
+{
+    // Overlap and the running energy cap reject a trial without needing
+    // the old energy or consuming a random number.
+    HC_radius = false;
+    double new_energy = 0;
+    for (int l = 0; l < n; ++l)
+    {
+        if (l == trial || skip_metropolis_pair(coordinates[l], candidate, lx)) continue;
+        new_energy += energies_and_forces(coordinates[l], candidate, lx, ly, beta, false).energy;
+        if (HC_radius || new_energy >= E_INF / beta)
+        {
+            HC_radius = false;
+            return false;
+        }
+    }
+
+    // A tabulated pair can differ slightly under exchange. Preserve the
+    // original argument order and sum instead of using the stored energy.
+    const state &current = coordinates[trial];
+    double old_energy = 0;
+    for (int l = 0; l < n; ++l)
+    {
+        if (l == trial || skip_metropolis_pair(current, coordinates[l], lx)) continue;
+        old_energy += energies_and_forces(current, coordinates[l], lx, ly, beta, false).energy;
+        HC_radius = false;
+    }
+    old_energy += current.ex_field_coeff.energy;
+    new_energy += candidate.ex_field_coeff.energy;
+    return RanGen.Random() < exp(-(new_energy - old_energy) * beta);
+}
+
 int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vector <state> &coordinates, bool usualStep, double &center_of_mass_x)
 {
 //    double CC_max_coord = (Lx/16.0)*9.0, CC_min_coord = (Lx/16.0)*7.0;
@@ -7,12 +50,6 @@ int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vecto
     bool angle_change = false;
 
     state new_coordinates = coordinates[trialPart]; // Make a clone of trail particle
-
-    results delta_EP;
-    results old_EP;
-    results new_EP;
-		results old_EP_Part;
-		results new_EP_Part;
 
     if (usualStep)
     {
@@ -57,50 +94,37 @@ int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vecto
       new_coordinates.stat_weight = weights_for_central_cell (new_coordinates.x, Lx);
     }
 
-		bool rejected = false;
-		for (int l = 0; l < nPart; l++)
-      {
-				if (l == trialPart) {continue;}
-        HC_radius = false;
-				old_EP = old_EP +  energies_and_forces(coordinates[trialPart], coordinates[l], Lx, Ly,beta, false);
-        HC_radius = false;
-				new_EP = new_EP + energies_and_forces(coordinates[l], new_coordinates, Lx, Ly, beta, false);
-				if (HC_radius || new_EP.energy >= (E_INF / beta))
+    if (accept_metropolis_trial(coordinates, nPart, trialPart, new_coordinates, Lx, Ly, beta))
+    {
+        const state &current = coordinates[trialPart];
+        for (int l = 0; l < nPart; ++l)
         {
-          rejected = true;
-          break;
+            if (l == trialPart) continue;
+            const state &other = coordinates[l];
+            if (skip_metropolis_pair(current, other, Lx) &&
+                skip_metropolis_pair(other, new_coordinates, Lx)) continue;
+
+            // Only accepted moves need the pair virials.
+            HC_radius = false;
+            results old_pair = energies_and_forces(current, other, Lx, Ly, beta, true);
+            HC_radius = false;
+            results new_pair = energies_and_forces(other, new_coordinates, Lx, Ly, beta, true);
+            const results change = (new_pair - old_pair) / 2.0;
+            coordinates[l].en_and_pr = coordinates[l].en_and_pr + change;
+            new_coordinates.en_and_pr = new_coordinates.en_and_pr + change;
         }
-      }
+        new_coordinates.en_and_pr = new_coordinates.en_and_pr +
+            (new_coordinates.ex_field_coeff - coordinates[trialPart].ex_field_coeff);
+        center_of_mass_x += (new_coordinates.x - current.x) / nPart;
+        coordinates[trialPart] = new_coordinates;
+        if (angle_change) ACCEPTANCE_RATIO_r[1] += 1.0;
+        else ACCEPTANCE_RATIO_m[1] += 1.0;
+    }
+    else
+    {
+        if (angle_change) ACCEPTANCE_RATIO_r[0] += 1.0;
+        else ACCEPTANCE_RATIO_m[0] += 1.0;
+    }
     HC_radius = false;
-
-    old_EP.energy += coordinates[trialPart].ex_field_coeff.energy;
-    new_EP.energy += new_coordinates.ex_field_coeff.energy;
-		delta_EP.energy = new_EP.energy - old_EP.energy;
-
-		if(!rejected && RanGen.Random() < exp(-delta_EP.energy*beta))
-      {
-        for (int l = 0; l < nPart; l++)
-          {
-            if (l == trialPart){continue;}
-            // Here we should calculate the pressure if the change is accepted
-            HC_radius = false;
-            old_EP_Part = energies_and_forces(coordinates[trialPart], coordinates[l], Lx, Ly,beta, true);
-            HC_radius = false;
-            new_EP_Part = energies_and_forces(coordinates[l], new_coordinates, Lx, Ly, beta, true);
-            delta_EP = (new_EP_Part - old_EP_Part)/2.0;
-            coordinates[l].en_and_pr = coordinates[l].en_and_pr + delta_EP;
-    				new_coordinates.en_and_pr = new_coordinates.en_and_pr + delta_EP;
-          }
-					new_coordinates.en_and_pr = new_coordinates.en_and_pr + (new_coordinates.ex_field_coeff - coordinates[trialPart].ex_field_coeff);
-          center_of_mass_x += (new_coordinates.x - coordinates[trialPart].x) / nPart;
-          coordinates[trialPart] = new_coordinates;     // Update position
-          if (angle_change) {ACCEPTANCE_RATIO_r[1] += 1.0;} else {ACCEPTANCE_RATIO_m[1] += 1.0;}
-      }
-			else
-      {
-				if(angle_change){ACCEPTANCE_RATIO_r[0] += 1.0;}
-				else{ACCEPTANCE_RATIO_m[0] += 1.0;}
-      }
-      HC_radius = false;
-      return 0;
+    return 0;
 }

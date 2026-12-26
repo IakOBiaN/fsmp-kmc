@@ -109,6 +109,44 @@ static void check_limits()
     check(v.energy == E_INF/inverse_rt && v.p_X == 0 && v.p_Y == 0, "total energy cap");
 }
 
+static void check_metropolis_trial()
+{
+    synthetic_grid(360);
+    double length = 60;
+    vector<state> c(2);
+    c[0].damping_coeff = c[1].damping_coeff = 1;
+    c[1].x = 6.25;
+    state candidate = c[1];
+
+    // A deliberately asymmetric grid makes reversing either pair observable.
+    // For the old pair (1,0) the direction is 180 degrees. The energy stored
+    // by the full calculation uses (0,1), whose direction is zero.
+    fill(forcefield.values64.begin(), forcefield.values64.end(), 0.0);
+    for (int k : {2, 3})
+    {
+        forcefield.values64[ff_index(k, 6, 6)] = 35 / inverse_rt;
+        forcefield.values64[ff_index(k, 0, 0)] = -35 / inverse_rt;
+    }
+    c[1].en_and_pr = energies_and_forces(c[0], c[1], length, length, inverse_rt, true) / 2.0;
+    auto accept = [&]() {
+        return accept_metropolis_trial(c, 2, 1, candidate, length, length, inverse_rt);
+    };
+    RanGen.RandomInit(5123);
+    CRandomSFMT0 reference(5123);
+    candidate.x = length - 1;
+    check(!skip_metropolis_pair(candidate, c[0], length), "wrapped old pair");
+    check(!accept() && !HC_radius, "wrapped trial overlap");
+    candidate.x = 20;
+    check(skip_metropolis_pair(c[0], candidate, length), "distant trial pair");
+    check(accept(), "old pair order in Metropolis");
+    reference.Random();
+    c[1].x = 20;
+    candidate.x = 6.25;
+    check(accept(), "new pair order in Metropolis");
+    reference.Random();
+    check(RanGen.Random() == reference.Random(), "overlap consumes no acceptance draw");
+}
+
 // Compare the cached sampler with a fresh, max-shifted distribution on
 // every draw. A separate generator also checks the number of draws used.
 static void check_trial_sampler()
@@ -298,6 +336,7 @@ int main()
         check_pair(7.21, 1.1*da, 7.4*da, 13); // two periodic images
         check_limits();
     }
+    check_metropolis_trial();
     check_trial_sampler();
     check_double_grid();
     check_updates();
