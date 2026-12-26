@@ -299,9 +299,12 @@ small numerical asymmetries of the potential are split evenly rather than
 inherited from one arbitrary period; the tool checks the symmetry against the
 data before folding.
 
-Add `--float` to store the energies in 32-bit precision. The file is half the
-size, and the rounding error in the physically relevant region (about 0.01 J/mol)
-is negligible compared to the thermal energy.
+Add `--float` to store energies in 32-bit precision. This halves the space
+needed for the grid both on disk and in memory. The engine keeps each grid
+in the precision specified by its file and uses double precision for
+interpolation, energies and pressure calculations. The rounding error from
+packing a grid as `float` (about 0.01 J/mol in the physically relevant
+region) is negligible compared to the thermal energy.
 
 ### Generating a potential in the Studio
 

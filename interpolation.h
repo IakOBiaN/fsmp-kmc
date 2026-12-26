@@ -33,17 +33,21 @@ inline double angular_slope(int i, double fraction, double slope, Sample sample)
 // dist_n is in grid steps, ang1 and ang2 are already folded, in degrees.
 // The cutoff planes contribute angle derivatives only, since their radii
 // are fixed when differentiating the shifted potential.
-inline double interpolation(double dist_n, double ang1, double ang2, double beta,
-                            GridGradient *gradient = nullptr, bool fixed_radius = false)
+template<class T>
+inline double interpolate_grid(const T *grid, double dist_n, double ang1, double ang2, double beta,
+                               GridGradient *gradient, bool fixed_radius)
 {
     const int k = int(dist_n);
     const int i = int(ang1 / da), j = int(ang2 / da);
     const double t = dist_n - k, a = ang1 / da - i, b = ang2 / da - j;
 
     // Interpolate distance first, then the two angles, in both MC paths.
+    auto node = [grid](int r, int u, int v) -> double {
+        return grid[ff_index(r, u, v)];
+    };
     auto at = [&](int u, int v) {
-        if (fixed_radius) return FF(k, u, v);
-        return grid_mix(FF(k, u, v), FF(k + 1, u, v), t);
+        if (fixed_radius) return node(k, u, v);
+        return grid_mix(node(k, u, v), node(k + 1, u, v), t);
     };
     const double u00 = at(i, j),     u10 = at(i + 1, j);
     const double u01 = at(i, j + 1), u11 = at(i + 1, j + 1);
@@ -66,8 +70,8 @@ inline double interpolation(double dist_n, double ang1, double ang2, double beta
     if (!fixed_radius && k < cut_index)
     {
         auto plane = [&](int r) {
-            return grid_mix(grid_mix(FF(r, i, j), FF(r, i + 1, j), a),
-                            grid_mix(FF(r, i, j + 1), FF(r, i + 1, j + 1), a), b);
+            return grid_mix(grid_mix(node(r, i, j), node(r, i + 1, j), a),
+                            grid_mix(node(r, i, j + 1), node(r, i + 1, j + 1), a), b);
         };
         int lo = k, hi = k + 1;
         if (t < knot_tolerance && lo > 0) --lo;
@@ -75,4 +79,13 @@ inline double interpolation(double dist_n, double ang1, double ang2, double beta
         gradient->radial = (plane(hi) - plane(lo)) / ((hi - lo) * dr);
     }
     return energy;
+}
+
+// Dispatch once per interpolation, outside the individual grid lookups.
+inline double interpolation(double dist_n, double ang1, double ang2, double beta,
+                            GridGradient *gradient = nullptr, bool fixed_radius = false)
+{
+    if (!forcefield.values32.empty())
+        return interpolate_grid(forcefield.values32.data(), dist_n, ang1, ang2, beta, gradient, fixed_radius);
+    return interpolate_grid(forcefield.values64.data(), dist_n, ang1, ang2, beta, gradient, fixed_radius);
 }

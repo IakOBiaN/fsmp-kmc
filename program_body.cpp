@@ -91,14 +91,20 @@ bool findTrialPart = true;                      					// Condition for additional
 int trialPart;
 double sigma_2; // sigma in nm^2
 
+#include "read_forcefield.h"
+
 // Forcefield: flat grid (distance, angle1, angle2) with ff_nang angular points per
-// axis. Filled by read_forcefield; indexed through FF(i, j, k).
-vector <double> forcefield;
+// axis. Both storage formats use the same flat index.
+ForcefieldGrid forcefield;
 int ff_nang;
 double ff_fold_deg;
-inline double & FF(int i, int j, int k)
+inline size_t ff_index(int i, int j, int k)
 {
-	return forcefield[((size_t)i * ff_nang + j) * ff_nang + k];
+	return ((size_t)i * ff_nang + j) * ff_nang + k;
+}
+inline double FF(int i, int j, int k)
+{
+	return forcefield[ff_index(i, j, k)];
 }
 // Minimal (hard core distance) and maximal distance between the molecules
 double min_dist;
@@ -112,7 +118,6 @@ int frame = 0; // For visualization purpose
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "read_forcefield.h"
 #include "unique_output_name.h"
 #include "molecule_area.h"
 #include "PBC2D.h"

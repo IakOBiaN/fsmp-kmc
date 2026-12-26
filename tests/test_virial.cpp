@@ -33,13 +33,13 @@ static void synthetic_grid(int period)
     max_dist = min_dist + cut_index * dr;
     min_dist_2 = min_dist * min_dist;
     max_dist_2 = max_dist * max_dist;
-    forcefield.assign((cut_index + 2) * ff_nang * ff_nang, 0);
+    forcefield.values64.assign((cut_index + 2) * ff_nang * ff_nang, 0);
     for (int k = 0; k <= cut_index; ++k)
         for (int i = 0; i < ff_nang; ++i)
             for (int j = 0; j < ff_nang; ++j)
             {
                 double a = (i % 12) * PI / 6, b = (j % 12) * PI / 6;
-                FF(k,i,j) = (k*k + 5) * (4 + sin(a) - sin(b)) + (k+3)*cos(a-b)
+                forcefield.values64[ff_index(k,i,j)] = (k*k + 5) * (4 + sin(a) - sin(b)) + (k+3)*cos(a-b)
                           + 0.1*k*k*k*cos(a)*cos(b);
             }
 }
@@ -95,10 +95,10 @@ static void check_limits()
     for (int i = 0; i < ff_nang; ++i)
         for (int j = 0; j < ff_nang; ++j)
         {
-            FF(2,i,j) = 3*E_INF/inverse_rt;
-            FF(3,i,j) = 2*E_INF/inverse_rt;
-            FF(cut_index-1,i,j) = 0;
-            FF(cut_index,i,j) = 10;
+            forcefield.values64[ff_index(2,i,j)] = 3*E_INF/inverse_rt;
+            forcefield.values64[ff_index(3,i,j)] = 2*E_INF/inverse_rt;
+            forcefield.values64[ff_index(cut_index-1,i,j)] = 0;
+            forcefield.values64[ff_index(cut_index,i,j)] = 10;
         }
     b.x = 6.25;
     b.damping_coeff = 0.5;
@@ -167,6 +167,32 @@ static void check_trial_sampler()
     compare(1);
 }
 
+// A float64 input must keep bits beyond the precision of float32. Load it
+// before the float32 demo in check_updates to exercise switching formats.
+static void check_double_grid()
+{
+    const char *path = "build/test_double_grid.bin";
+    const uint32_t header[] = {2, 0, 3, 3};
+    const double axes[] = {5, 0.5, 180, 360};
+    const char padding[12] = {};
+    double nodes[27] = {};
+    nodes[14] = 1.0 + ldexp(1.0, -30);
+    ofstream out(path, ios::binary);
+    out.write("FSMP", 4);
+    out.write(reinterpret_cast<const char *>(header), sizeof(header));
+    out.write(reinterpret_cast<const char *>(axes), sizeof(axes));
+    out.write(padding, sizeof(padding));
+    out.write(reinterpret_cast<const char *>(nodes), sizeof(nodes));
+    out.close();
+    check(out.good(), "write double grid");
+
+    read_forcefield(path, forcefield, ff_nang, min_dist, max_dist, dr, da, ff_fold_deg);
+    check(forcefield.values32.empty() && forcefield.values64.size() == 36, "double grid storage");
+    check(FF(1, 1, 2) == nodes[14], "full double precision");
+    check(interpolation(1, 180, 270, inverse_rt) == 0.5 * nodes[14], "double grid interpolation");
+    check(FF(3, 2, 2) == 0, "double grid guard");
+}
+
 static void check_updates()
 {
     read_forcefield("../samples/potentials/TMA_simple_2020_coarse_demo.v2.bin",
@@ -174,6 +200,10 @@ static void check_updates()
     min_dist_2 = min_dist*min_dist;
     max_dist_2 = max_dist*max_dist;
     cut_index = int(round((max_dist-min_dist)/dr));
+    check(forcefield.values64.empty() &&
+          forcefield.values32.size() == size_t(cut_index + 2) * ff_nang * ff_nang,
+          "single precision grid storage");
+    check(FF(cut_index + 1, 0, 0) == 0, "single precision grid guard");
     vector<double> params;
     read_cell_file("../samples/cells/TMA_HCP_simple_2020.cell", params);
     uc_in_x = 12; uc_in_y = 4; free_space = 0.24;
@@ -269,6 +299,7 @@ int main()
         check_limits();
     }
     check_trial_sampler();
+    check_double_grid();
     check_updates();
     cout << "OK  pair virials, symmetry, grid boundaries and MC updates" << endl;
 }

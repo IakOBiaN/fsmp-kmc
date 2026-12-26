@@ -2,12 +2,26 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <vector>
+
+// Keep exactly one payload in its on-disk precision. Promote each sample
+// before interpolation so that all energy and gradient arithmetic uses double.
+struct ForcefieldGrid
+{
+    std::vector<float> values32;
+    std::vector<double> values64;
+
+    double operator[](size_t index) const
+    {
+        return values32.empty() ? values64[index] : values32[index];
+    }
+};
 
 // Reads a compact binary forcefield produced by tools/pack_forcefield. The grid is a
 // flat block of energies (J/mol) in (distance, angle1, angle2) order, preceded by a
 // 64-byte header. One extra distance-row of zeros is appended as a guard so the
 // trilinear interpolation can read the (r + dr) neighbour at r = max_dist in range.
-void read_forcefield(const char * filename, vector<double> & ff, int & n_ang,
+void read_forcefield(const char * filename, ForcefieldGrid & ff, int & n_ang,
                      double & min_dist, double & max_dist, double & dr, double & da,
                      double & fold_deg)
 {
@@ -48,18 +62,18 @@ void read_forcefield(const char * filename, vector<double> & ff, int & n_ang,
 
 	size_t slab = (size_t)n_ang * n_ang;
 	size_t count = (size_t)n_dist * slab;
-	ff.assign((size_t)(n_dist + 1) * slab, 0.0);   // last distance-row stays zero (guard)
+	ff = ForcefieldGrid{};
 
 	bool read_ok = false;
 	if (dtype == 0)
 	{
-		read_ok = fread(ff.data(), sizeof(double), count, pf) == count;
+		ff.values64.resize(count + slab);
+		read_ok = fread(ff.values64.data(), sizeof(double), count, pf) == count;
 	}
 	else if (dtype == 1)
 	{
-		vector<float> tmp(count);
-		read_ok = fread(tmp.data(), sizeof(float), count, pf) == count;
-		for (size_t m = 0; m < count; ++m) ff[m] = tmp[m];
+		ff.values32.resize(count + slab);
+		read_ok = fread(ff.values32.data(), sizeof(float), count, pf) == count;
 	}
 	else { cerr << "ERROR: unknown forcefield dtype " << dtype << endl; exit(1); }
 	fclose(pf);
