@@ -344,6 +344,7 @@ um_step = abs(um_step);
 	double percent = 0;
 	double dt = 0; // Time step in kMC. For MMC it should always be 1.0
 	double Pt = 0; // Integral time of the kinetic Monte Carlo run
+	TrialParticleSampler sampler(nPart);
 	for(int iter = 1; iter <= nIter; iter++)
 		{
 			percent += 1;
@@ -378,7 +379,7 @@ um_step = abs(um_step);
               findTrialPart = true;
             }
             //usual kMC iteration
-            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, dt, beta, iter, trialPart, findTrialPart, center_of_mass_x);
+            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, dt, beta, sampler, trialPart, findTrialPart, center_of_mass_x);
             //after kMC iteration we have dt
             findTrialPart = false;
           }

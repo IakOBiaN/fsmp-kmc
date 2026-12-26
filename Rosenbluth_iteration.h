@@ -1,44 +1,66 @@
 #include <algorithm>
 
-static int select_trial_particle(const vector <state> &coordinates, int nPart,
-                                 double beta, vector <double> &mob_histogram,
-                                 double &dt_out)
+// One sampler per temperature/field point. Its size is the active particle
+// count, which can be smaller than the allocated coordinates array.
+class TrialParticleSampler
 {
-	double s = 0;
-	for (int mol = 0; mol < nPart; mol++)
-	{
-		s += (2.0 * coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy) * beta;
-	}
-	s /= nPart;
+    struct Weight {
+        double z = 0;
+        double value = 1;
+    };
+    vector<Weight> weights;
+    vector<double> cumulative;
+    double shift = 0;
 
-	double sq = 0;
-	for (int mol = 0; mol < nPart; mol++)
-	{
-		sq += exp((2.0 * coordinates[mol].en_and_pr.energy - coordinates[mol].ex_field_coeff.energy) * beta - s);
-		mob_histogram[mol] = sq;
-	}
-	for (int mol = 0; mol < nPart; mol++)
-	{
-		mob_histogram[mol] /= sq;
-	}
+public:
+    explicit TrialParticleSampler(int n) : weights(n), cumulative(n) {}
 
-	double Rp = mob_histogram[nPart - 1] * RanGen.Random();
-	vector <double>::iterator it = upper_bound(mob_histogram.begin(), mob_histogram.begin() + nPart, Rp);
-	int idx = (int)(it - mob_histogram.begin());
-	if (idx >= nPart) { idx = nPart - 1; }
+    int select(const vector<state> &coordinates, double beta, double &dt_out)
+    {
+        // Check the actual exponent, including changes from MMC, the external
+        // field and full energy recalculations after resizing the cell.
+        double largest = -DBL_MAX;
+        for (size_t i = 0; i < weights.size(); ++i)
+        {
+            const state &m = coordinates[i];
+            const double z = (2.0 * m.en_and_pr.energy - m.ex_field_coeff.energy) * beta;
+            largest = max(largest, z);
+            if (z != weights[i].z)
+            {
+                weights[i].z = z;
+                weights[i].value = -1; // stale, including when the old weight underflowed to zero
+            }
+        }
 
-	dt_out = exp(-s) / sq;
-	return idx;
-}
+        // A common shift cancels in both the probabilities and dt. Keep it
+        // fixed for reuse, leaving half the exponent range for the sum.
+        const bool rescale = abs(largest - shift) > 0.5 * log(DBL_MAX);
+        if (rescale) shift = largest;
 
-double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &coordinates, double &dt, double &beta, int & /*iter*/, int &trialPart, bool findTrialPart, double &center_of_mass_x)
+        double sum = 0;
+        for (size_t i = 0; i < weights.size(); ++i)
+        {
+            Weight &w = weights[i];
+            if (rescale || w.value < 0) w.value = exp(w.z - shift);
+            sum += w.value;
+            cumulative[i] = sum;
+        }
+        for (double &p : cumulative) p /= sum;
+
+        // Combining the exponents avoids overflowing exp(-shift) when the
+        // reciprocal of the total rate is still representable.
+        dt_out = shift == 0 ? 1.0 / sum : exp(-shift - log(sum));
+        const auto it = upper_bound(cumulative.begin(), cumulative.end(), RanGen.Random());
+        return it == cumulative.end() ? int(cumulative.size()) - 1 : int(it - cumulative.begin());
+    }
+};
+
+double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &coordinates, double &dt, double &beta, TrialParticleSampler &sampler, int &trialPart, bool findTrialPart, double &center_of_mass_x)
 {
-	vector <double> mob_histogram(nPart);
-
 	if (findTrialPart)
 	{
 		double unused_dt = 0;
-		trialPart = select_trial_particle(coordinates, nPart, beta, mob_histogram, unused_dt);
+		trialPart = sampler.select(coordinates, beta, unused_dt);
 	}
 
 	state new_coordinates = coordinates[trialPart]; // Make a clone of trail particle
@@ -89,7 +111,7 @@ for (int l = 0; l < nPart; l++)
 		center_of_mass_x += (new_coordinates.x - coordinates[trialPart].x) / nPart;
 		coordinates[trialPart] = new_coordinates;
 
-		trialPart = select_trial_particle(coordinates, nPart, beta, mob_histogram, dt);
+		trialPart = sampler.select(coordinates, beta, dt);
   }
   HC_radius = false;
   return dt;

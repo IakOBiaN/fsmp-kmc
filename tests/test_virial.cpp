@@ -109,6 +109,64 @@ static void check_limits()
     check(v.energy == E_INF/inverse_rt && v.p_X == 0 && v.p_Y == 0, "total energy cap");
 }
 
+// Compare the cached sampler with a fresh, max-shifted distribution on
+// every draw. A separate generator also checks the number of draws used.
+static void check_trial_sampler()
+{
+    const int n = 4;
+    vector<state> c(n + 1);
+    c[n].en_and_pr.energy = 1000; // inactive storage, as in the engine
+    TrialParticleSampler sampler(n);
+    RanGen.RandomInit(9173);
+    CRandomSFMT0 reference(9173);
+    auto compare = [&](double beta) {
+        double z[n], prefix[n];
+        for (int i = 0; i < n; ++i)
+            z[i] = (2 * c[i].en_and_pr.energy - c[i].ex_field_coeff.energy) * beta;
+        const double largest = *max_element(z, z + n);
+        double total = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            total += exp(z[i] - largest);
+            prefix[i] = total;
+        }
+        const double expected_dt = exp(-largest - log(total));
+        for (int draw = 0; draw < 32; ++draw)
+        {
+            const double r = reference.Random();
+            int expected = 0;
+            while (expected < n - 1 && prefix[expected] / total <= r) ++expected;
+            double dt = 0;
+            check(sampler.select(c, beta, dt) == expected, "cached kMC selection");
+            close_to(dt / expected_dt, 1, 2e-13, "cached kMC time");
+        }
+    };
+
+    compare(1);
+    c[1].en_and_pr.energy = 0.75;
+    compare(1);
+    c[1].ex_field_coeff.energy = 3;
+    compare(1);
+    compare(0.25);
+
+    // Unchanged weights also need rebuilding on a change of scale.
+    c[2].en_and_pr.energy = 355;
+    compare(1);
+    c[2].en_and_pr.energy = 0;
+    compare(1);
+    // exp(710) overflows but exp(710) / 4 is representable.
+    for (int i = 0; i < n; ++i)
+    {
+        c[i].en_and_pr.energy = -355;
+        c[i].ex_field_coeff.energy = 0;
+    }
+    compare(1);
+    c[0].en_and_pr.energy = 1;
+    compare(1);
+    c[0].en_and_pr.energy = -355;
+    compare(1);
+}
+
 static void check_updates()
 {
     read_forcefield("../samples/potentials/TMA_simple_2020_coarse_demo.v2.bin",
@@ -145,11 +203,12 @@ static void check_updates()
         Metropolis_iteration(n, lx, ly, inverse_rt, c, true, cm);
     check(ACCEPTANCE_RATIO_m[1] > 0 && ACCEPTANCE_RATIO_r[1] > 0, "Metropolis moves");
     recompute();
+    TrialParticleSampler sampler(n);
     int trial = 0, moves = 0;
     double dt = 0;
     for (int i = 0; i < 3000; ++i)
     {
-        Rosenbluth_iteration(lx, ly, n, c, dt, inverse_rt, i, trial, i == 0, cm);
+        Rosenbluth_iteration(lx, ly, n, c, dt, inverse_rt, sampler, trial, i == 0, cm);
         if (dt > 0) ++moves;
     }
     check(moves > 0, "kMC moves");
@@ -209,6 +268,7 @@ int main()
         check_pair(7.21, 1.1*da, 7.4*da, 13); // two periodic images
         check_limits();
     }
+    check_trial_sampler();
     check_updates();
     cout << "OK  pair virials, symmetry, grid boundaries and MC updates" << endl;
 }
