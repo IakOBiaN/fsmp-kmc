@@ -32,7 +32,7 @@ def energy(r, t1, t2, asym):
     return e
 
 
-def write_ascii(path, asym):
+def write_ascii(path, asym, twofold=False, noisy_endpoint=False):
     """Write the grid and return the values exactly as the C tool will parse them."""
     grid = []  # grid[i][j][k], J/mol
     with open(path, "w") as f:
@@ -42,7 +42,13 @@ def write_ascii(path, asym):
             for j in range(N_ANG):
                 row = []
                 for k in range(N_ANG):
-                    text = "%.12g" % energy(r, j * DA, k * DA, asym)
+                    value = energy(r, j * DA, k * DA, asym)
+                    if twofold:
+                        value = math.cos(math.radians(2 * (j - k) * DA)) / r + 0.0001 * j
+                    if noisy_endpoint and (j == N_ANG - 1 or k == N_ANG - 1):
+                        # Deliberately exceed the fold tolerance on duplicate angles only.
+                        value += 1.0
+                    text = "%.12g" % value
                     f.write("%.6g %.6g %.6g %s\n" % (r, j * DA, k * DA, text))
                     row.append(float(text) * 4184.0)
                 slab.append(row)
@@ -51,46 +57,24 @@ def write_ascii(path, asym):
 
 
 def expected_payload(grid, fold_deg, stride):
-    """Re-implement subsample -> symmetrize -> fold on the parsed grid."""
-    sub = [[[grid[i][j * stride][k * stride]
-             for k in range((N_ANG - 1) // stride + 1)]
-            for j in range((N_ANG - 1) // stride + 1)]
-           for i in range(0, N_DIST, stride)]
-    n_ang = len(sub[0])
+    """Look up each term directly in the unmodified input grid."""
     da = DA * stride
     half, full = round(180.0 / da), round(360.0 / da)
-    for s in sub:  # exchange symmetry, same in-place order as the C tool
-        for j in range(n_ang):
-            jp = j + half
-            if jp >= full:
-                jp -= full
-            for k in range(n_ang):
-                kp = k + half
-                if kp >= full:
-                    kp -= full
-                m = max(s[j][k], s[kp][jp])
-                s[j][k] = m
-                s[kp][jp] = m
-    if fold_deg < 359.999:
-        p = round(fold_deg / da)
-        out_n_ang = p + 1
-        copies = round(360.0 / fold_deg)
-        # the stored period is the average over all symmetric periods; the
-        # accumulation order matches the C tool so the comparison stays bit-exact
-        flat = []
-        for s in sub:
-            for j in range(out_n_ang):
-                for k in range(out_n_ang):
-                    total = 0.0
-                    for a in range(copies):
-                        for b in range(copies):
-                            total += s[j + a * p][k + b * p]
-                    flat.append(total / (copies * copies))
-    else:
-        out_n_ang = n_ang
-        flat = [s[j][k] for s in sub for j in range(out_n_ang) for k in range(out_n_ang)]
-    header = (len(sub), out_n_ang, MIN_DIST, DR * stride, da,
-              fold_deg if fold_deg < 359.999 else 360.0)
+    p = round(fold_deg / da)
+    flat = []
+    for s in grid[::stride]:
+        for j in range(p + 1):
+            for k in range(p + 1):
+                # Use one summation order for both orientations, even in double.
+                x, y = min((j % p, k % p), ((k + half) % p, (j + half) % p))
+                total = 0.0
+                for a in range(x, full, p):
+                    for b in range(y, full, p):
+                        ab = s[a * stride][b * stride]
+                        ba = s[((b + half) % full) * stride][((a + half) % full) * stride]
+                        total += max(ab, ba)
+                flat.append(total / (full // p) ** 2)
+    header = (len(grid[::stride]), p + 1, MIN_DIST, DR * stride, da, fold_deg)
     return header, flat
 
 
@@ -130,6 +114,17 @@ def check_case(grid, src, name, use_float, fold_deg, stride):
     if use_float:
         exp = [struct.unpack("<f", struct.pack("<f", v))[0] for v in exp]
     assert len(vals) == len(exp), "%s: %d values, expected %d" % (name, len(vals), len(exp))
+    # Verify the physical invariants independently of the reference payload.
+    n, half = header[1], round(180 / header[4])
+    p = n - 1
+    for start in range(0, len(vals), n * n):
+        s = vals[start:start + n * n]
+        assert s[:n] == s[-n:], name + ": first-angle seam"
+        assert s[::n] == s[p::n], name + ": second-angle seam"
+        for j in range(p):
+            for k in range(p):
+                partner = ((k + half) % p) * n + (j + half) % p
+                assert s[j * n + k] == s[partner], (name, start, j, k)
     bad = sum(1 for a, b in zip(vals, exp) if a != b)
     assert bad == 0, "%s: %d/%d payload values differ" % (name, bad, len(exp))
     print("OK  %-14s dtype=%-6s n_dist=%d n_ang=%d fold=%g stride=%d"
@@ -154,6 +149,20 @@ def main():
     check_case(asym, "toy_asym.dat", "asym_d_fold",    False, 120, 1)
     check_case(asym, "toy_asym.dat", "asym_f_fold_s2", True,  120, 2)
 
+    for period in (120, 180, 360):
+        noisy = write_ascii(os.path.join(WORK, "noisy.dat"), True,
+                            twofold=(period == 180), noisy_endpoint=True)
+        for use_float in (False, True):
+            name = "seam_%d_%s" % (period, "f" if use_float else "d")
+            check_case(noisy, "noisy.dat", name, use_float, period, 1)
+        if period == 120:
+            check_case(noisy, "noisy.dat", "seam_stride", False, period, 2)
+
+    # Every fourth angle would give 0, 120, 240, 360 and no exchange partner at 180.
+    rc = run_pack(["--stride", "4", "toy.dat", "odd.bin"])
+    assert rc != 0 and not os.path.exists(os.path.join(WORK, "odd.bin"))
+    print("OK  refused a grid missing the 180-degree partner")
+
     # the toy grid is 120-deg periodic but NOT 180-deg periodic: folding at 180
     # must be refused with the default tolerance, and no output may be left over
     rc = run_pack(["toy.dat", "toy_bad.bin", "180"])
@@ -161,9 +170,18 @@ def main():
     assert not os.path.exists(os.path.join(WORK, "toy_bad.bin")), "toy_bad.bin left behind"
     print("OK  refused a fold period the data does not have")
 
-    # a truncated input must be rejected, not silently packed
     with open(os.path.join(WORK, "toy.dat")) as f:
         lines = f.readlines()
+
+    # A finite double can overflow on conversion. Check the precision actually written.
+    with open(os.path.join(WORK, "overflow.dat"), "w") as f:
+        f.write("5 0 0 1e40\n")
+        f.writelines(lines[1:])
+    rc = run_pack(["--float", "overflow.dat", "overflow.bin"])
+    assert rc != 0 and not os.path.exists(os.path.join(WORK, "overflow.bin"))
+    print("OK  refused a non-finite packed value")
+
+    # Reject an incomplete final layer.
     with open(os.path.join(WORK, "toy_trunc.dat"), "w") as f:
         f.writelines(lines[: len(lines) - 5])
     rc = run_pack(["toy_trunc.dat", "toy_trunc.bin"])

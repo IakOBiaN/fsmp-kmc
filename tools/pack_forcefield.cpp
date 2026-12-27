@@ -8,9 +8,10 @@
 // longer read at run time. Use this tool once to convert a downloaded or self-generated
 // potential.
 //
-// Bit-faithful to the old loader: energies are scaled kcal/mol -> J/mol (x4184), and the
+// Energies are scaled kcal/mol -> J/mol (x4184), and the
 // molecule-exchange symmetry U(r,t1,t2) = U(r,t2+180,t1+180) is enforced (max of the two
-// partners).
+// partners). The last angle duplicates zero for interpolation. Only unique
+// angles participate in exchange and folding.
 //
 // Optional rotational folding: pass a period in degrees (e.g. 120 for the C3 trimesic
 // acid, 180 for a C2 molecule) to store a single angular period. The stored period is
@@ -54,15 +55,74 @@ static const double   R              = 8.314462618;  // gas constant, J/(mol K)
 // a slab, counting only pairs where at least one partner is below thr (the physical
 // region: pairs where both are above the runtime cap fold losslessly). -1 if p is invalid.
 static double slab_period_dev(const std::vector<double>& s, int n_ang, int p, double thr) {
-    if (p <= 0 || p >= n_ang) return -1.0;
+    const int full = n_ang - 1;
+    if (p <= 0 || p >= full) return -1.0;
     double maxd = 0.0;
-    for (int j = 0; j < n_ang; ++j)
-        for (int k = 0; k < n_ang; ++k) {
+    for (int j = 0; j < full; ++j)
+        for (int k = 0; k < full; ++k) {
             double v = s[(size_t)j * n_ang + k];
-            if (j + p < n_ang) { double w = s[(size_t)(j + p) * n_ang + k]; if ((v < thr || w < thr) && fabs(v - w) > maxd) maxd = fabs(v - w); }
-            if (k + p < n_ang) { double w = s[(size_t)j * n_ang + (k + p)]; if ((v < thr || w < thr) && fabs(v - w) > maxd) maxd = fabs(v - w); }
+            double a = s[(size_t)((j + p) % full) * n_ang + k];
+            double b = s[(size_t)j * n_ang + (k + p) % full];
+            if ((v < thr || a < thr) && fabs(v - a) > maxd) maxd = fabs(v - a);
+            if ((v < thr || b < thr) && fabs(v - b) > maxd) maxd = fabs(v - b);
         }
     return maxd;
+}
+
+// Each exchange pair shares one maximum, including when the raw 360-degree
+// samples differ from the zero-degree samples.
+static void symmetrize(std::vector<double>& s, int full) {
+    const int n = full + 1, half = full / 2;
+    for (int j = 0; j < full; ++j)
+        for (int k = 0; k < full; ++k) {
+            size_t i = (size_t)j * n + k;
+            size_t partner = (size_t)((k + half) % full) * n + (j + half) % full;
+            if (i < partner) s[i] = s[partner] = (s[i] > s[partner]) ? s[i] : s[partner];
+        }
+}
+
+static void fold_slab(const std::vector<double>& s, int full, int p, std::vector<double>& out) {
+    const int copies = full / p, half = full / 2;
+    for (int j = 0; j < p; ++j)
+        for (int k = 0; k < p; ++k) {
+            size_t i = (size_t)j * (p + 1) + k;
+            size_t partner = (size_t)((k + half) % p) * (p + 1) + (j + half) % p;
+            // Both averages contain the same terms in a different order.
+            // Sum once so roundoff cannot break exchange symmetry in double.
+            if (i > partner) continue;
+            double sum = 0.0;
+            for (int a = j; a < full; a += p)
+                for (int b = k; b < full; b += p)
+                    sum += s[(size_t)a * (full + 1) + b];
+            out[i] = out[partner] = sum / ((double)copies * copies);
+        }
+}
+
+// Restore the endpoint along both axes, including the corner.
+static void close_period(std::vector<double>& s, int p) {
+    const int n = p + 1;
+    for (int j = 0; j < p; ++j) s[(size_t)j * n + p] = s[(size_t)j * n];
+    for (int k = 0; k <= p; ++k) s[(size_t)p * n + k] = s[k];
+}
+
+template<class T>
+static bool write_slab(FILE* file, const std::vector<T>& s, int n, int half, long layer) {
+    // Check the actual output precision. Both copies of a boundary point
+    // must match the same unique exchange partner.
+    const int p = n - 1;
+    for (int j = 0; j < n; ++j)
+        for (int k = 0; k < n; ++k) {
+            const T v = s[(size_t)j * n + k];
+            const int u = (k + half) % p, w = (j + half) % p;
+            if (!std::isfinite(v) || v != s[(size_t)u * n + w]) {
+                fprintf(stderr, "slab %ld: invalid energy or broken exchange symmetry at (%d,%d) and (%d,%d)\n",
+                        layer, j, k, u, w);
+                return false;
+            }
+        }
+    if (fwrite(s.data(), sizeof(T), s.size(), file) == s.size()) return true;
+    fprintf(stderr, "cannot write slab %ld\n", layer);
+    return false;
 }
 
 int main(int argc, char** argv) {
@@ -90,6 +150,7 @@ int main(int argc, char** argv) {
     double first_dist = 0, prev_a1 = 0, da = 0, dr = 0, r, a1, a2, e;
     bool have_da = false; long block_lines = 1;
     if (fscanf(fin, "%lf %lf %lf %lf", &r, &a1, &a2, &e) != 4) { fprintf(stderr, "empty input\n"); return 1; }
+    if (a1 != 0.0 || a2 != 0.0) { fprintf(stderr, "both angular axes must start at zero\n"); return 1; }
     first_dist = r; prev_a1 = a1;
     while (fscanf(fin, "%lf %lf %lf %lf", &r, &a1, &a2, &e) == 4) {
         if (r != first_dist) { dr = r - first_dist; break; }
@@ -106,17 +167,19 @@ int main(int argc, char** argv) {
         n_ang = (n_ang - 1) / stride + 1;
         da *= stride;
         dr *= stride;
-        if (fabs(llround(180.0 / da) * da - 180.0) > 1e-9) { fprintf(stderr, "stride %d breaks the 180-deg exchange symmetry (da becomes %.4f)\n", stride, da); return 1; }
     }
-    int half = (int)llround(180.0 / da), full = (int)llround(360.0 / da);
+    const int full = n_ang - 1, half = full / 2;
+    if (full % 2 || !std::isfinite(da) || fabs(full * da - 360.0) > 1e-9) {
+        fprintf(stderr, "angular grid must span 0..360 and include 180 degrees (stride %d, da %.9g)\n", stride, da);
+        return 1;
+    }
 
-    int    fold_p = 0, fold_copies = 1, out_n_ang = n_ang; double out_fold = 360.0;
+    int    fold_p = 0, out_n_ang = n_ang; double out_fold = 360.0;
     bool   do_fold = (fold_deg < 359.999);
     if (do_fold) {
         fold_p = (int)llround(fold_deg / da);
         if (fold_p <= 0 || fabs(fold_p * da - fold_deg) > 1e-9) { fprintf(stderr, "fold_deg not a multiple of da=%.4f\n", da); return 1; }
-        fold_copies = (int)llround(360.0 / fold_deg);
-        if (fold_copies < 2 || fabs(fold_copies * fold_deg - 360.0) > 1e-9) { fprintf(stderr, "fold_deg must divide 360\n"); return 1; }
+        if (fold_p >= full || full % fold_p != 0) { fprintf(stderr, "fold_deg must divide 360\n"); return 1; }
         out_n_ang = fold_p + 1; out_fold = fold_deg;
     }
 
@@ -164,33 +227,23 @@ int main(int argc, char** argv) {
                 for (int k = 0; k < n_ang; ++k)
                     slab_s[(size_t)j * n_ang + k] = slab_in[(size_t)j * stride * n_in + (size_t)k * stride];
 
-        for (int j = 0; j < n_ang; ++j) { int jp = j + half; if (jp >= full) jp -= full;
-            for (int k = 0; k < n_ang; ++k) { int kp = k + half; if (kp >= full) kp -= full;
-                double& A = slab[(size_t)j * n_ang + k]; double& B = slab[(size_t)kp * n_ang + jp];
-                double m = (A > B) ? A : B; A = B = m; } }
+        symmetrize(slab, full);
 
         double d1 = slab_period_dev(slab, n_ang, p120, thr); if (d1 > dev120) dev120 = d1;
         double d2 = slab_period_dev(slab, n_ang, p180, thr); if (d2 > dev180) dev180 = d2;
 
-        const std::vector<double>* w = &slab;
         if (do_fold) {
             double df = slab_period_dev(slab, n_ang, fold_p, thr); if (df > devfold) devfold = df;
             if (df > fold_tol) { fprintf(stderr, "slab %ld: physical periodicity error %.6g J/mol > tol %.6g at %.0f deg; refusing to fold (raise the tolerance to force)\n", n_dist, df, fold_tol, fold_deg); fclose(fout); remove(out_path); return 1; }
-            for (int j = 0; j < out_n_ang; ++j)
-                for (int k = 0; k < out_n_ang; ++k) {
-                    double sum = 0.0;
-                    for (int a = 0; a < fold_copies; ++a)
-                        for (int b = 0; b < fold_copies; ++b)
-                            sum += slab[(size_t)(j + a * fold_p) * n_ang + (k + b * fold_p)];
-                    out[(size_t)j * out_n_ang + k] = sum / (fold_copies * fold_copies);
-                }
-            w = &out;
+            fold_slab(slab, full, fold_p, out);
         }
-        if (use_float) {
-            f32.assign(w->begin(), w->end());
-            fwrite(f32.data(), sizeof(float), f32.size(), fout);
-        } else {
-            fwrite(w->data(), sizeof(double), w->size(), fout);
+        auto& packed = do_fold ? out : slab;
+        close_period(packed, out_n_ang - 1);
+        if (use_float) f32.assign(packed.begin(), packed.end());
+        bool ok = use_float ? write_slab(fout, f32, out_n_ang, half, n_dist)
+                            : write_slab(fout, packed, out_n_ang, half, n_dist);
+        if (!ok) {
+            fclose(fin); fclose(fout); remove(out_path); return 1;
         }
         ++n_dist;
     }
