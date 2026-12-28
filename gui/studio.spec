@@ -26,7 +26,7 @@ if sys.platform == "win32":
     from PyInstaller.utils.win32.versioninfo import (
         FixedFileInfo, StringFileInfo, StringStruct, StringTable,
         VarFileInfo, VarStruct, VSVersionInfo)
-    quad = tuple(int(n) for n in (VERSION.split(".") + ["0"] * 4)[:4])
+    quad = tuple(int(n) for n in VERSION.partition("-")[0].split(".")) + (0,)
     version_resource = VSVersionInfo(
         ffi=FixedFileInfo(filevers=quad, prodvers=quad),
         kids=[StringFileInfo([StringTable("040904B0", [

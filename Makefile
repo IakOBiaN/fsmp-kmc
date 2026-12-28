@@ -38,10 +38,10 @@ pack.out: tools/pack_forcefield.cpp
 windows: fsmp.exe pack.exe
 
 # Version resources (icon and the Explorer Properties fields) for the
-# native binaries. The numeric a,b,c,0 quad is derived here from the
-# "a.b.c" string in version.h, the single project-version source.
+# native binaries. Only the numeric a.b.c part goes into the Windows quad.
+# FileVersion and ProductVersion keep the full version, including -dev.
 comma := ,
-RC_VERSION = $(subst .,$(comma),$(shell sed -n 's/.*FSMP_VERSION "\([^"]*\)".*/\1/p' version.h)),0
+RC_VERSION = $(subst .,$(comma),$(shell sed -n 's/.*FSMP_VERSION "\([0-9.]*\)[^"]*".*/\1/p' version.h)),0
 
 fsmp.res.o: tools/fsmp.rc version.h gui/studio.ico
 	windres -DFSMP_RC_VERSION=$(RC_VERSION) --include-dir . $< $@
