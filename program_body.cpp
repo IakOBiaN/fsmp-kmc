@@ -417,18 +417,22 @@ um_step = abs(um_step);
 				if((iter < nIterEq) && (balanceEq > nPart*0.1*BALANCE_STEPS))
 					{
 						Pt += dt;
+						// Keep the balance window on its original iteration schedule.
 						sum_iterations += 1;
-						weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
-						balance_count += nPart_in_central_cell*dt;
-						Energy += EN_AND_PR_counter.energy*dt;
-						press_X += EN_AND_PR_counter.p_X*dt;
-						press_Y += EN_AND_PR_counter.p_Y*dt;
+						if (dt != 0.0)
+						{
+							weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
+							balance_count += nPart_in_central_cell*dt;
+							Energy += EN_AND_PR_counter.energy*dt;
+							press_X += EN_AND_PR_counter.p_X*dt;
+							press_Y += EN_AND_PR_counter.p_Y*dt;
 
-            pressure_change_over_interface(coordinates, nPart, Lx, Ly);
-            delta_p_over_interface += EN_AND_PR_counter.p_X*dt;
+							pressure_change_over_interface(coordinates, nPart, Lx, Ly);
+							delta_p_over_interface += EN_AND_PR_counter.p_X*dt;
 
-						weighted_averages_in_gas(coordinates, nPart, Lx, Ly);
-						gas_density += nPart_in_gas*dt;
+							weighted_averages_in_gas(coordinates, nPart, Lx, Ly);
+							gas_density += nPart_in_gas*dt;
+						}
 
 						if(((iter%(BALANCE_STEPS*nPart))==0 && iter != 0) || iter==nIterEq-1)
 							{
@@ -490,29 +494,30 @@ um_step = abs(um_step);
 						}
 
 					Pt += dt;
-          sum_iterations += 1;
+					// Zero-time attempts still count toward the kMC chemical potential and Widom sampling.
+					sum_iterations += 1;
+					if (dt != 0.0)
+					{
+						weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
+						density += nPart_in_central_cell*dt;
+						Energy += EN_AND_PR_counter.energy*dt;
+						press_X += EN_AND_PR_counter.p_X*dt;
+						press_Y += EN_AND_PR_counter.p_Y*dt;
 
-					weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
-					density += nPart_in_central_cell*dt;
-					Energy += EN_AND_PR_counter.energy*dt;
-					press_X += EN_AND_PR_counter.p_X*dt;
-					press_Y += EN_AND_PR_counter.p_Y*dt;
-					//energy_stat[sum_iterations] = EN_AND_PR_counter.energy*dt;
-					//pressure_stat[sum_iterations] = (EN_AND_PR_counter.p_X + EN_AND_PR_counter.p_Y)*dt/2.0;
+						weighted_averages_in_gas(coordinates, nPart, Lx, Ly);
+						gas_density += nPart_in_gas*dt;
+						Energy_gas += EN_AND_PR_counter.energy*dt;
+						press_X_gas += EN_AND_PR_counter.p_X*dt;
+						press_Y_gas += EN_AND_PR_counter.p_Y*dt;
 
-					weighted_averages_in_gas(coordinates, nPart, Lx, Ly);
-					gas_density += nPart_in_gas*dt;
-					Energy_gas += EN_AND_PR_counter.energy*dt;
-					press_X_gas += EN_AND_PR_counter.p_X*dt;
-					press_Y_gas += EN_AND_PR_counter.p_Y*dt;
+						weighted_averages_in_transition_zone(coordinates, nPart, Lx, Ly);
+						transition_zone_density += nPart_in_transition_zone*dt;
+						Energy_transition_zone += EN_AND_PR_counter.energy*dt;
+						press_X_transition_zone += EN_AND_PR_counter.p_X*dt;
 
-					weighted_averages_in_transition_zone(coordinates, nPart, Lx, Ly);
-					transition_zone_density += nPart_in_transition_zone*dt;
-					Energy_transition_zone += EN_AND_PR_counter.energy*dt;
-					press_X_transition_zone += EN_AND_PR_counter.p_X*dt;
-
-					pressure_change_over_interface(coordinates, nPart, Lx, Ly);
-					delta_p_over_interface += EN_AND_PR_counter.p_X*dt;
+						pressure_change_over_interface(coordinates, nPart, Lx, Ly);
+						delta_p_over_interface += EN_AND_PR_counter.p_X*dt;
+					}
 
 					if (widom_test_index){Widom_test(nPart, coordinates, Lx, Ly, beta, N_test, e_test);}
 				}
