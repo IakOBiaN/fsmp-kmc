@@ -192,6 +192,14 @@ int main(int argc, char ** argv)
 	min_dist_2 = min_dist*min_dist;
 	max_dist_2 = max_dist*max_dist;
 	cut_index = (int)(((max_dist - min_dist) / dr) + 0.5);
+	configure_cutoff();
+	ostringstream cutoff_info;
+	if (shifted_force)
+		cutoff_info << "cutoff_mode = shifted_force";
+	else
+		cutoff_info << "cutoff_mode = switch, switch_percent = " << switch_percent
+		            << ", switch starts at " << switch_start << " A";
+	cout << cutoff_info.str() << endl;
 
 	// Reference area for the chemical potential (see sigma_mode in the parameter file)
 	if (sigma_mode == "manual")
@@ -274,7 +282,7 @@ int main(int argc, char ** argv)
 	fileOutput << "Number of particles: " << nPart << endl;
 	fileOutput << "Total number of MCS: " << nSteps << "  MCS for relaxation: " << nStepsEq << endl;
 	fileOutput << "Maximal displacement, A: " << delta << "  Maximal rotation angle, deg: " << delta_angle << endl;
-	fileOutput << "Lambda0: " << lambda0 << " Lambdam: " << lambdam << endl;
+	fileOutput << "Lambda0: " << lambda0 << " Lambdam: " << lambdam << "  " << cutoff_info.str() << endl;
 
 	fileOutput << "////////////////////////////////////////////////////////////////////////////////////////////" << endl << endl;
 

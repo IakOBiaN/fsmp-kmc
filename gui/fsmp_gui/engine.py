@@ -100,13 +100,24 @@ def chain_to_placements(values) -> tuple[float, float, list]:
 
 # -- the parameter file ------------------------------------------------------
 
-def parameter_text(potential: str, unit_cell: str) -> str:
+def cutoff_lines(cutoff: dict | None) -> list[str]:
+    if cutoff is None:
+        return []  # Use the engine defaults.
+    lines = [f"cutoff_mode = {cutoff['mode']}"]
+    if cutoff["mode"] == "switch":
+        lines.append(f"switch_percent = {cutoff['percent']:g}")
+    return lines
+
+
+def parameter_text(potential: str, unit_cell: str, cutoff: dict | None = None) -> str:
     """Parameter file for an optimize-only run. The Monte Carlo keys are
     required by the parser but never reached: optimize_only stops the
     program right after the optimizer."""
+    settings = "".join(line + "\n" for line in cutoff_lines(cutoff))
     return (
         "# Written by FSMP-kMC Studio: unit cell optimization\n"
         f"potential = {potential}\n"
+        f"{settings}"
         "structure = calculate\n"
         "optimize_only = true\n"
         f"unit_cell = {unit_cell}\n"
@@ -285,7 +296,7 @@ def prepare_run(project: Project, cell_x: float, cell_y: float,
         raise EngineError("the potential must be on the same drive "
                           "as the project")
     chain = placements_to_chain(cell_x, cell_y, placements)
-    (run_dir / PARAMETERS).write_text(parameter_text(rel, chain),
+    (run_dir / PARAMETERS).write_text(parameter_text(rel, chain, project.cutoff),
                                       encoding="utf-8")
     # the engine never overwrites an existing animation (it would shift the
     # name), so clear the previous run

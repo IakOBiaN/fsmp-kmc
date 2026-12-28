@@ -16,6 +16,8 @@
 // (default 0), unit_cell (required with structure = calculate, forbidden
 // otherwise), optimize_only (default false; only with structure = calculate:
 // stop right after the unit cell optimization, skipping the Monte Carlo run),
+// cutoff_mode (switch by default, shifted_force for earlier runs),
+// switch_percent (default 25, only with switch),
 // stabilization_mask with mask_free_radius, mask_ramp_width, mask_penalty
 // (default false; a lattice of free wells built from the initial structure
 // that keeps a metastable polymorph intact, see the key handler below).
@@ -132,6 +134,17 @@ void read_parameters(const char * path)
 		param_lines[key] = lineno;
 
 		if      (key == "potential")                      { p_name = value; }
+		else if (key == "cutoff_mode")
+		{
+			if (value != "switch" && value != "shifted_force")
+				param_error(file, lineno, "key \"cutoff_mode\" must be switch or shifted_force");
+			shifted_force = (value == "shifted_force");
+		}
+		else if (key == "switch_percent")
+		{
+			switch_percent = param_double(file, lineno, key, value);
+			param_require(switch_percent > 0 && switch_percent <= 100, file, key, "must be in (0, 100]");
+		}
 		else if (key == "structure")                      { structure_name = value; }
 		else if (key == "sigma_mode")
 		{
@@ -217,6 +230,8 @@ void read_parameters(const char * path)
 		cerr << "ERROR: " << file << ": missing required keys:" << missing << endl;
 		exit(1);
 	}
+	param_require(!shifted_force || !seen.count("switch_percent"), file, "switch_percent",
+	              "is only used with cutoff_mode = switch");
 	if (sigma_mode == "manual" && !seen.count("sigma"))
 	{
 		cerr << "ERROR: " << file << ": sigma_mode = manual requires the sigma key (sigma in A)" << endl;

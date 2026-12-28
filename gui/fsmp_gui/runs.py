@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cellfile
-from .engine import find_engine, write_model
+from .engine import cutoff_lines, find_engine, write_model
 from .project import Project, safe_filename
 
 RUNS_DIR = "runs"
@@ -102,7 +102,7 @@ def read_params(path: Path) -> dict:
 
 
 def run_parameters(form: dict, potential: str, cell: str,
-                   sim: dict) -> str:
+                   sim: dict, cutoff: dict | None = None) -> str:
     """The parameter file of a production run: the project potential and
     the cell file written next to it, the simulation-cell settings from tab 5
     and the run form. The run starts from that cell as it is; the optimizer
@@ -111,6 +111,7 @@ def run_parameters(form: dict, potential: str, cell: str,
     lines = [
         "# Written by FSMP-kMC Studio: production run",
         f"potential = {potential}",
+        *cutoff_lines(cutoff),
         f"structure = {cell}",
         "molecule_model = model.xyz",
         f"uc_in_x = {int(sim['uc_in_x'])}",
@@ -427,7 +428,7 @@ def create_run(project: Project, label: str, form: dict) -> Path:
     cellfile.save_cell(run_dir / CELL, uc["cell_x"], uc["cell_y"],
                        [(m["x"], m["y"], m["phi"]) for m in uc["molecules"]],
                        comment=" ".join(label.split()))
-    (run_dir / PARAMS).write_text(run_parameters(form, rel, CELL, sim),
+    (run_dir / PARAMS).write_text(run_parameters(form, rel, CELL, sim, project.cutoff),
                                   encoding="utf-8")
     (run_dir / META).write_text(json.dumps({
         "label": label, "kind": "native",

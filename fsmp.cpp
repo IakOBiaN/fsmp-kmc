@@ -26,6 +26,8 @@ double mask_free_radius = 3.0;                          // A; no penalty within 
 double mask_ramp_width = 2.0;                           // A; smooth rise of the penalty
 double mask_penalty = 25000.0;                          // J/mol; penalty plateau far from the sites
 string p_name;                                         // numerical potential (binary v2)
+bool shifted_force = false;                            // legacy cutoff across the whole table
+double switch_percent = 25;                            // final fraction of the radial range, in percent
 string structure_name;                                 // path to a .cell file, or "calculate"
 string sigma_mode;                                     // reference area: manual | min_dist | molecule_area
 double sigma_manual = 0;                               // sigma in A (used with sigma_mode = manual)

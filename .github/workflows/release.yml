@@ -17,7 +17,7 @@ permissions:
 
 # the hcp_small pin of tests/run_tests.py, checked again on each release binary
 env:
-  HCP_SMALL_ENERGY: "-61.5091"
+  HCP_SMALL_ENERGY: "-61.6930"
 
 jobs:
   # a tag must match version.h, the single source of the project version

@@ -166,6 +166,15 @@ class Project:
         self.manifest["potential"] = None
         self.save()
 
+    @property
+    def cutoff(self) -> dict:
+        """Shared by cell optimization and production runs."""
+        return self.manifest.get("cutoff", {"mode": "switch", "percent": 25.0})
+
+    def set_cutoff(self, mode: str, percent: float) -> None:
+        self.manifest["cutoff"] = {"mode": mode, "percent": percent}
+        self.save()
+
     # -- the rough unit cell -------------------------------------------------
 
     @property

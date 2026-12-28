@@ -67,6 +67,17 @@ def engine(config, log_name, cwd=TESTS):
     return log
 
 
+def cutoff_run(config, settings, name):
+    lines = (TESTS / config).read_text().splitlines()
+    for i, line in enumerate(lines):
+        key = line.split("=")[0].strip()
+        if key in ("unit_cell_name", "xyz_name", "statistics_name"):
+            lines[i] = f"{key} = build/{name}_{key}"
+    path = BUILD / (name + ".txt")
+    path.write_text("\n".join(lines + [settings]) + "\n")
+    return engine(path, name + ".log")
+
+
 def rejected(edits, expected_message):
     """Run the engine on hcp_small.txt with some keys replaced, and require
     that it refuses the file with a message naming the problem."""
@@ -77,7 +88,9 @@ def rejected(edits, expected_message):
                 lines[i] = f"{key} = {value}"
                 break
         else:
-            sys.exit(f"test bug: hcp_small.txt has no key {key}")
+            if key not in ("cutoff_mode", "switch_percent"):
+                sys.exit(f"test bug: hcp_small.txt has no key {key}")
+            lines.append(f"{key} = {value}")
     bad = BUILD / "invalid.txt"
     bad.write_text("\n".join(lines) + "\n")
 
@@ -123,20 +136,27 @@ if version.returncode != 0 or not version.stdout.startswith("FSMP-kMC "):
 print(version.stdout.strip())
 
 print("== [3/10] engine on the small committed grid ==", flush=True)
-pin(engine("hcp_small.txt", "hcp_small.log"), -61.5091, 0.001)
+pin(engine("hcp_small.txt", "hcp_small.log"), -61.6930, 0.001)
+legacy = "cutoff_mode = shifted_force"
+pin(cutoff_run("hcp_small.txt", legacy, "legacy_small"), -61.5091, 0.001)
+pin(cutoff_run("hcp_small.txt", "cutoff_mode = switch\nswitch_percent = 40",
+               "switch_40"), -61.6878, 0.001)
 
 print("== [4/10] engine on the full TMA simple potential ==", flush=True)
 if (TESTS.parent / "forcefields" / "TMA_simple_2020.v2.bin").is_file():
-    pin(engine("hcp_full.txt", "hcp_full.log"), -62.5926, 0.001)
+    pin(engine("hcp_full.txt", "hcp_full.log"), -62.7787, 0.001)
+    pin(cutoff_run("hcp_full.txt", legacy, "legacy_full"), -62.5926, 0.001)
 else:
     print("SKIP: forcefields/TMA_simple_2020.v2.bin not present")
 
 print("== [5/10] unit-cell optimizer on the small committed grid ==", flush=True)
-pin(engine("optimize_small.txt", "optimize_small.log"), -61.928, 0.05,
+pin(engine("optimize_small.txt", "optimize_small.log"), -62.11, 0.05,
+    "Final energy per molecule:")
+pin(cutoff_run("optimize_small.txt", legacy, "legacy_optimize"), -61.928, 0.05,
     "Final energy per molecule:")
 
 print("== [6/10] unit-cell optimizer from an overlapping start ==", flush=True)
-pin(engine("optimize_overlap.txt", "optimize_overlap.log"), -61.928, 0.05,
+pin(engine("optimize_overlap.txt", "optimize_overlap.log"), -62.11, 0.05,
     "Final energy per molecule:")
 
 # The quickstart is the first thing a new user runs, so the suite runs it
@@ -156,7 +176,7 @@ for i, line in enumerate(reuse):
     if key in swap:
         reuse[i] = f"{key} = {swap[key]}"
 (BUILD / "reuse.txt").write_text("\n".join(reuse) + "\n")
-pin(engine("build/reuse.txt", "reuse.log"), -61.917, 0.05)
+pin(engine("build/reuse.txt", "reuse.log"), -62.108, 0.05)
 
 print("== [8/10] the quickstart configuration, as shipped ==", flush=True)
 QUICKSTART_OUTPUT = ("quickstart_0_unit_cell.xyz", "quickstart_1_trajectory.xyz",
@@ -164,7 +184,7 @@ QUICKSTART_OUTPUT = ("quickstart_0_unit_cell.xyz", "quickstart_1_trajectory.xyz"
 for name in QUICKSTART_OUTPUT:
     (REPO / name).unlink(missing_ok=True)
 pin(engine(Path("configs") / "tma_quickstart_demo.txt", "quickstart.log",
-           cwd=REPO), -61.4484, 0.001)
+           cwd=REPO), -61.6318, 0.001)
 for name in QUICKSTART_OUTPUT:
     (REPO / name).unlink(missing_ok=True)
 
@@ -174,6 +194,11 @@ for name in QUICKSTART_OUTPUT:
 # forever hours into a run.
 print("== [9/10] the engine refuses impossible parameters ==", flush=True)
 rejected({"temp_from": "nan"}, "is not a finite number")
+rejected({"cutoff_mode": "invalid"}, "must be switch or shifted_force")
+for percent in ("0", "-1", "100.01"):
+    rejected({"switch_percent": percent}, "must be in (0, 100]")
+rejected({"cutoff_mode": "shifted_force", "switch_percent": "25"},
+         "is only used with cutoff_mode = switch")
 rejected({"um_to": "inf"}, "is not a finite number")
 rejected({"nSteps": "3000000000"}, "does not fit in a 32-bit integer")
 rejected({"temp_to": "400", "temp_step": "0"}, "would never reach the end")

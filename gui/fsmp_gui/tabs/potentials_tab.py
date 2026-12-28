@@ -8,7 +8,7 @@ of megabytes, so the viewer reads values on demand from a memory map."""
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, Signal
-from PySide6.QtWidgets import (QDoubleSpinBox, QFileDialog, QGroupBox,
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QGroupBox,
                                QHBoxLayout, QLabel, QMessageBox, QPushButton,
                                QVBoxLayout, QWidget)
 
@@ -49,13 +49,34 @@ class PotentialsTab(QWidget):
         row.addWidget(self.detach_btn)
         row.addStretch(1)
         sl.addLayout(row)
+        cutoff = QHBoxLayout()
+        self.cutoff_mode = QComboBox()
+        self.cutoff_mode.addItem("Smooth switch", "switch")
+        self.cutoff_mode.addItem("Shifted force (legacy)", "shifted_force")
+        self.cutoff_mode.setCurrentIndex(self.cutoff_mode.findData(project.cutoff["mode"]))
+        self.switch_percent = QDoubleSpinBox()
+        self.switch_percent.setRange(0.01, 100.0)
+        self.switch_percent.setSuffix(" %")
+        self.switch_percent.setSingleStep(2.5)
+        self.switch_percent.setValue(project.cutoff["percent"])
+        self.switch_percent.setKeyboardTracking(False)
+        self.switch_percent.setToolTip("Percentage of the radial range over which the potential goes to zero")
+        self.cutoff_range = QLabel()
+        cutoff.addWidget(QLabel("Cutoff for optimization and runs"))
+        cutoff.addWidget(self.cutoff_mode)
+        cutoff.addWidget(self.switch_percent)
+        cutoff.addWidget(self.cutoff_range)
+        cutoff.addStretch(1)
+        sl.addLayout(cutoff)
+        self.cutoff_mode.currentIndexChanged.connect(self._save_cutoff)
+        self.switch_percent.valueChanged.connect(self._save_cutoff)
         root.addWidget(slot)
 
         root.addWidget(self._build_viewer(), 1)
         self.refresh()
 
     def _build_viewer(self) -> QGroupBox:
-        box = QGroupBox("Potential viewer")
+        box = QGroupBox("Potential viewer (raw table)")
         v = QVBoxLayout(box)
         self.view = TwoMoleculeView()
         v.addWidget(self.view, 1)
@@ -114,8 +135,22 @@ class PotentialsTab(QWidget):
                                            f"bad file: {e}")
 
         self.view.set_glyph(model_glyph(self.project))
+        self._update_cutoff()
         self._configure_spins()
         self._update_view()
+
+    def _save_cutoff(self) -> None:
+        self.project.set_cutoff(self.cutoff_mode.currentData(), self.switch_percent.value())
+        self._update_cutoff()
+
+    def _update_cutoff(self) -> None:
+        switching = self.cutoff_mode.currentData() == "switch"
+        self.switch_percent.setEnabled(switching)
+        self.cutoff_range.clear()
+        if switching and self._grid is not None:
+            info = self._grid.info
+            width = (info.r_max - info.min_dist) * self.switch_percent.value() / 100
+            self.cutoff_range.setText(f"{info.r_max - width:g} – {info.r_max:g} Å")
 
     def _configure_spins(self) -> None:
         enabled = self._grid is not None

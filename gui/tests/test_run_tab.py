@@ -18,12 +18,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtWidgets import QApplication
 
 from fsmp_gui.project import Project
+from fsmp_gui.tabs.potentials_tab import PotentialsTab
 from fsmp_gui.tabs.run_tab import RunTab
 
 _app = QApplication.instance() or QApplication([])
 
 
 class TestSaveSettings(unittest.TestCase):
+    def test_project_cutoff(self):
+        grid = (Path(__file__).resolve().parents[2] / "samples" / "potentials"
+                / "TMA_simple_2020_coarse_demo.v2.bin")
+        with tempfile.TemporaryDirectory() as td:
+            project = Project.create(td, "p")
+            project.set_potential("demo", grid)
+            tab = PotentialsTab(project)
+            self.assertEqual(tab.cutoff_range.text(), "24.4 – 30 Å")
+            tab.switch_percent.setValue(12.5)
+            self.assertEqual(tab.cutoff_range.text(), "27.2 – 30 Å")
+            tab.cutoff_mode.setCurrentIndex(tab.cutoff_mode.findData("shifted_force"))
+            self.assertFalse(tab.switch_percent.isEnabled())
+            reopened = PotentialsTab(Project.open(td))
+            self.assertEqual(reopened.cutoff_mode.currentData(), "shifted_force")
+            self.assertEqual(reopened.switch_percent.value(), 12.5)
+            self.assertFalse(reopened.switch_percent.isEnabled())
+
     def test_save_button_persists_form_to_disk(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "proj"

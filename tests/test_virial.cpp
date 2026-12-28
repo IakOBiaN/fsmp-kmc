@@ -31,6 +31,7 @@ static void synthetic_grid(int period)
     dr = 0.5;
     cut_index = 10;
     max_dist = min_dist + cut_index * dr;
+    configure_cutoff();
     min_dist_2 = min_dist * min_dist;
     max_dist_2 = max_dist * max_dist;
     forcefield.values64.assign((cut_index + 2) * ff_nang * ff_nang, 0);
@@ -75,6 +76,38 @@ static void check_pair(double r, double a, double b, double ly = 60, double orig
     check(!HC_radius, "unexpected overlap in strain test");
 }
 
+static void check_switch()
+{
+    check(!shifted_force && switch_percent == 25, "default cutoff");
+    synthetic_grid(120);
+    fill(forcefield.values64.begin(), forcefield.values64.end(), -4.0);
+    state a = {}, b = {};
+    a.damping_coeff = 1;
+    b.damping_coeff = 0.5;
+    double length = 60;
+    auto at = [&](double x) {
+        b.x = x;
+        return energies_and_forces(a, b, length, length, inverse_rt, true);
+    };
+    // The grid covers [5,10]. Only the final 1.25 A should be switched.
+    for (double r : {6.25, 8.75})
+    {
+        results v = at(r);
+        check(v.energy == -2 && v.p_X == 0 && v.p_Y == 0, "unchanged interior");
+    }
+    results mid = at(9.375);
+    close_to(mid.energy, -1, 1e-12, "half switch");
+    close_to(mid.p_X, -9.375 * 3, 1e-12, "radial switch force");
+    check(mid.p_Y == 0, "no transverse force for a constant table");
+    results edge = at(10 - 1e-7);
+    check(abs(edge.energy) < 1e-18 && abs(edge.p_X) < 1e-10, "smooth cutoff");
+    switch_percent = 40;
+    configure_cutoff();
+    close_to(at(9).energy, -1, 1e-12, "custom switch width");
+    switch_percent = 25;
+    configure_cutoff();
+}
+
 static void check_limits()
 {
     state a = {}, b = {};
@@ -103,7 +136,7 @@ static void check_limits()
     b.x = 6.25;
     b.damping_coeff = 0.5;
     v = energies_and_forces(a, b, length, length, inverse_rt, true);
-    close_to(v.p_X, 0.5*b.x*10/dr, 1e-9, "tail on clipped plateau");
+    close_to(v.p_X, shifted_force ? 0.5*b.x*10/dr : 0, 1e-9, "clipped plateau");
     b.damping_coeff = 1;
     v = energies_and_forces(a, b, length, length, inverse_rt, true);
     check(v.energy == E_INF/inverse_rt && v.p_X == 0 && v.p_Y == 0, "total energy cap");
@@ -238,6 +271,7 @@ static void check_updates()
     min_dist_2 = min_dist*min_dist;
     max_dist_2 = max_dist*max_dist;
     cut_index = int(round((max_dist-min_dist)/dr));
+    configure_cutoff();
     check(forcefield.values64.empty() &&
           forcefield.values32.size() == size_t(cut_index + 2) * ff_nang * ff_nang,
           "single precision grid storage");
@@ -323,8 +357,12 @@ static void check_updates()
 int main()
 {
     lambda0 = sqrt(1.0/3);
-    for (int period : {120, 360})
+    check_switch();
+    for (bool legacy : {true, false})
     {
+      shifted_force = legacy;
+      for (int period : {120, 360})
+      {
         synthetic_grid(period);
         check_pair(6.33, 0.47*da, 2.12*da);
         check_pair(7.0, 2.23*da, 3.7*da);
@@ -332,9 +370,13 @@ int main()
         check_pair(7.25, 3.6*da, 2*period);
         check_pair(7.0, -period, 3*da);
         check_pair(9.75, 1.8*da, 0);
+        check_pair(8.75, 1.47*da, 2.21*da);
+        check_pair(9.31, 1.47*da, 2.21*da);
+        check_pair(9.31, 1.47*da, 2.21*da, 60, 16);
         check_pair(6.33, 0.47*da, 2.12*da, 60, 16); // transition zone
         check_pair(7.21, 1.1*da, 7.4*da, 13); // two periodic images
         check_limits();
+      }
     }
     check_metropolis_trial();
     check_trial_sampler();

@@ -1,3 +1,19 @@
+double switch_start, inverse_switch_width;
+
+// Set once after loading the radial grid. The cutoff radius itself is unchanged.
+void configure_cutoff()
+{
+    if (shifted_force) return;
+    const double width = (max_dist - min_dist) * (switch_percent / 100.0);
+    switch_start = max_dist - width;
+    if (!(switch_start < max_dist) || !isfinite(1.0 / width))
+    {
+        cerr << "ERROR: switch_percent is too small for this radial grid" << endl;
+        exit(1);
+    }
+    inverse_switch_width = 1.0 / width;
+}
+
 inline double folded_angle(double angle)
 {
     angle = fmod(angle, ff_fold_deg);
@@ -27,25 +43,45 @@ inline void energy_calculation(const state &molA, const state &molB, double & /*
     const double direction = atan2(y, x) * (180.0 / PI);
     const double a = folded_angle(molA.phi - direction);
     const double b = folded_angle(molB.phi - direction);
-    GridGradient local, at_cut, before_cut;
-    const double cut = interpolation(cut_index, a, b, beta, virial ? &at_cut : nullptr, true);
-    const double prior = interpolation(cut_index - 1, a, b, beta, virial ? &before_cut : nullptr, true);
+    GridGradient local;
     const double raw = interpolation((r - min_dist) / dr, a, b, beta, virial ? &local : nullptr);
-    const double shifted = raw - cut + (cut - prior) * (max_dist - r) / dr;
-    en = shifted * molA.damping_coeff * molB.damping_coeff;
+    double energy = raw;
+    if (shifted_force)
+    {
+        GridGradient at_cut, before_cut;
+        const double cut = interpolation(cut_index, a, b, beta, virial ? &at_cut : nullptr, true);
+        const double prior = interpolation(cut_index - 1, a, b, beta, virial ? &before_cut : nullptr, true);
+        energy = raw - cut + (cut - prior) * (max_dist - r) / dr;
+        if (virial)
+        {
+            local.radial -= (cut - prior) / dr;
+            local.angular = local.angular - at_cut.angular
+                          + (at_cut.angular - before_cut.angular) * (max_dist - r) / dr;
+        }
+    }
+    else if (r > switch_start)
+    {
+        // Measure from the cutoff to avoid cancellation as S approaches zero.
+        const double t = (max_dist - r) * inverse_switch_width;
+        const double s = t*t*t * (10.0 + t * (6.0*t - 15.0));
+        energy = raw * s;
+        if (virial)
+        {
+            const double ds = -30.0 * t*t * (1.0-t)*(1.0-t) * inverse_switch_width;
+            local.radial = s * local.radial + raw * ds;
+            local.angular *= s;
+        }
+    }
+    en = energy * molA.damping_coeff * molB.damping_coeff;
 
     if (virial)
     {
-        // Both the cutoff energy and its radial slope depend on orientation.
-        const double radial = local.radial - (cut - prior) / dr;
-        const double angular = local.angular - at_cut.angular
-                             + (at_cut.angular - before_cut.angular) * (max_dist - r) / dr;
         // W_ii = -r_i dU/dr_i. Both angles are phi - atan2(y,x), so
         // their terms cancel in the trace but have opposite signs in X and Y.
-        const double cross = x * y * angular / (r * r);
+        const double cross = x * y * local.angular / (r * r);
         const double damping = molA.damping_coeff * molB.damping_coeff;
-        virial->p_X -= damping * (x * x * radial / r + cross);
-        virial->p_Y -= damping * (y * y * radial / r - cross);
+        virial->p_X -= damping * (x * x * local.radial / r + cross);
+        virial->p_Y -= damping * (y * y * local.radial / r - cross);
     }
 }
 

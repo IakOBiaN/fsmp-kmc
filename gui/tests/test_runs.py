@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fsmp_gui.cellfile import load_cell
-from fsmp_gui.engine import find_engine
+from fsmp_gui.engine import find_engine, parameter_text
 from fsmp_gui.runs import (DONE, INTERRUPTED, RUNNING, STOPPED, LogWatch,
                            create_run, is_alive, loop_points, loop_values,
                            point_at, read_params, read_statistics,
@@ -115,6 +115,23 @@ class TestStatistics(unittest.TestCase):
 
 
 class TestParameters(unittest.TestCase):
+    def test_cell_and_production_use_the_same_cutoff(self):
+        from fsmp_gui.project import Project
+
+        with tempfile.TemporaryDirectory() as td:
+            project = Project.create(td, "cutoff")
+            self.assertEqual(project.cutoff, {"mode": "switch", "percent": 25.0})
+            for mode in ("switch", "shifted_force"):
+                project.set_cutoff(mode, 17.5)
+                settings = Project.open(td).cutoff
+                for text in (parameter_text("g.bin", "cell", settings),
+                             run_parameters(FORM, "g.bin", "a.cell", SIM, settings)):
+                    self.assertIn(f"cutoff_mode = {mode}\n", text)
+                    if mode == "switch":
+                        self.assertIn("switch_percent = 17.5\n", text)
+                    else:
+                        self.assertNotIn("switch_percent", text)
+
     def test_round_trip_and_required_keys(self):
         text = run_parameters(FORM, "../grid.bin", "unit_cell.cell", SIM)
         with tempfile.TemporaryDirectory() as td:

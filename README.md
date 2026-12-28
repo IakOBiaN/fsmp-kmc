@@ -55,7 +55,7 @@ make
 ```
 
 Half a minute later you have an xyz trajectory and a statistics table. The
-crystal starts at `Density: 1.56  Energy: -61.45` (kJ/mol per molecule) and
+crystal starts at `Density: 1.56  Energy: -61.63` (kJ/mol per molecule) and
 holds near the published density of 1.558 µmol/m² through the field sweep,
 and the statistics file carries one row per external-field value, chemical
 potential included.
