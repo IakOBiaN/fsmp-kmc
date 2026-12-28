@@ -55,7 +55,9 @@ public:
     }
 };
 
-double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &coordinates, double &dt, double &beta, TrialParticleSampler &sampler, int &trialPart, bool findTrialPart, double &center_of_mass_x)
+double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &coordinates,
+                            NeighborGrid &neighbors, double &dt, double &beta, TrialParticleSampler &sampler,
+                            int &trialPart, bool findTrialPart, double &center_of_mass_x)
 {
 	if (findTrialPart)
 	{
@@ -86,7 +88,7 @@ double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &
   new_coordinates.ex_field_coeff = external_field_and_mask(new_coordinates.x, new_coordinates.y, Lx); // u_ext + mask
   new_coordinates.stat_weight = weights_for_central_cell (new_coordinates.x, Lx);
 
-for (int l = 0; l < nPart; l++)
+  for (int l : neighbors.query(new_coordinates))
   {
 		if (l == trialPart){continue;}
 		check_HC(coordinates[l], new_coordinates, Lx, Ly);
@@ -98,7 +100,7 @@ for (int l = 0; l < nPart; l++)
   }
   else
   {
-    for (int l = 0; l < nPart; l++)
+    for (int l : neighbors.query(coordinates[trialPart], new_coordinates))
       {
         if (l == trialPart){continue;}
         old_EP = energies_and_forces(coordinates[trialPart], coordinates[l], Lx, Ly, beta, true);
@@ -109,6 +111,7 @@ for (int l = 0; l < nPart; l++)
       }
 		new_coordinates.en_and_pr = new_coordinates.en_and_pr + (new_coordinates.ex_field_coeff - coordinates[trialPart].ex_field_coeff);
 		center_of_mass_x += (new_coordinates.x - coordinates[trialPart].x) / nPart;
+		neighbors.move(trialPart, coordinates[trialPart], new_coordinates);
 		coordinates[trialPart] = new_coordinates;
 
 		trialPart = sampler.select(coordinates, beta, dt);

@@ -128,6 +128,7 @@ int frame = 0; // For visualization purpose
 #include "molecule_model.h"
 #include "write_xyz_file.h"
 #include "PotentialEnergy.h"
+#include "neighbor_grid.h"
 #include "Metropolis_iteration.h"
 #include "Rosenbluth_iteration.h"
 #include "pressure_balance.h"
@@ -358,6 +359,7 @@ um_step = abs(um_step);
 	double dt = 0; // Time step in kMC. For MMC it should always be 1.0
 	double Pt = 0; // Integral time of the kinetic Monte Carlo run
 	TrialParticleSampler sampler(nPart);
+	NeighborGrid neighbors(coordinates, nPart, Lx, Ly, max_dist);
 	for(int iter = 1; iter <= nIter; iter++)
 		{
 			percent += 1;
@@ -373,7 +375,7 @@ um_step = abs(um_step);
         //if it is begining (we need it for MMC too)
         if (iter < nIter * 0.02)
         {
-          Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, true, center_of_mass_x);
+          Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, true, center_of_mass_x);
           dt = 1.0;
         }
         else
@@ -386,13 +388,13 @@ um_step = abs(um_step);
               //some MMC with small steps
               for (int mmc_iter = 0; mmc_iter < 250; mmc_iter++)
               {
-                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, true, center_of_mass_x);
+                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, true, center_of_mass_x);
               }
               //we don't have dt for kMC now
               findTrialPart = true;
             }
             //usual kMC iteration
-            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, dt, beta, sampler, trialPart, findTrialPart, center_of_mass_x);
+            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, neighbors, dt, beta, sampler, trialPart, findTrialPart, center_of_mass_x);
             //after kMC iteration we have dt
             findTrialPart = false;
           }
@@ -402,12 +404,12 @@ um_step = abs(um_step);
               if (iter % 10 == 0)
               {
                 //usual MMC step
-                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, true, center_of_mass_x);
+                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, true, center_of_mass_x);
               }
               else
               {
                 //MMC step like in kMC
-                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, false, center_of_mass_x);
+                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, false, center_of_mass_x);
               }
           }
         }
@@ -454,6 +456,7 @@ um_step = abs(um_step);
                 {
                   um_tunning_to_constant_pressure(Energy, u_m, delta_p_over_interface, Lx, Ly, nPart, coordinates, beta);
                 }
+                neighbors.rebuild(coordinates, nPart, Lx, Ly, max_dist);
 								AR_r = ACCEPTANCE_RATIO_r[1]/(ACCEPTANCE_RATIO_r[0]+ACCEPTANCE_RATIO_r[1]);
 								AR_m = ACCEPTANCE_RATIO_m[1]/(ACCEPTANCE_RATIO_m[0]+ACCEPTANCE_RATIO_m[1]);
 								cout << "AR_m: " << AR_m << " delta: " << delta << " AR_r: " << AR_r << " delta_ang: " << delta_angle << endl;

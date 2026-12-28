@@ -8,14 +8,14 @@ inline bool skip_metropolis_pair(const state &a, const state &b, double lx)
     return dx*dx > max_dist_2 && left*left > max_dist_2 && right*right > max_dist_2;
 }
 
-static bool accept_metropolis_trial(const vector<state> &coordinates, int n, int trial,
+static bool accept_metropolis_trial(const vector<state> &coordinates, const NeighborGrid &neighbors, int trial,
                                     const state &candidate, double &lx, double &ly, double &beta)
 {
     // Overlap and the running energy cap reject a trial without needing
     // the old energy or consuming a random number.
     HC_radius = false;
     double new_energy = 0;
-    for (int l = 0; l < n; ++l)
+    for (int l : neighbors.query(candidate))
     {
         if (l == trial || skip_metropolis_pair(coordinates[l], candidate, lx)) continue;
         new_energy += energies_and_forces(coordinates[l], candidate, lx, ly, beta, false).energy;
@@ -30,7 +30,7 @@ static bool accept_metropolis_trial(const vector<state> &coordinates, int n, int
     // original argument order and sum instead of using the stored energy.
     const state &current = coordinates[trial];
     double old_energy = 0;
-    for (int l = 0; l < n; ++l)
+    for (int l : neighbors.query(current))
     {
         if (l == trial || skip_metropolis_pair(current, coordinates[l], lx)) continue;
         old_energy += energies_and_forces(current, coordinates[l], lx, ly, beta, false).energy;
@@ -41,7 +41,8 @@ static bool accept_metropolis_trial(const vector<state> &coordinates, int n, int
     return RanGen.Random() < exp(-(new_energy - old_energy) * beta);
 }
 
-int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vector <state> &coordinates, bool usualStep, double &center_of_mass_x)
+int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vector <state> &coordinates,
+                         NeighborGrid &neighbors, bool usualStep, double &center_of_mass_x)
 {
 //    double CC_max_coord = (Lx/16.0)*9.0, CC_min_coord = (Lx/16.0)*7.0;
 
@@ -94,10 +95,10 @@ int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vecto
       new_coordinates.stat_weight = weights_for_central_cell (new_coordinates.x, Lx);
     }
 
-    if (accept_metropolis_trial(coordinates, nPart, trialPart, new_coordinates, Lx, Ly, beta))
+    if (accept_metropolis_trial(coordinates, neighbors, trialPart, new_coordinates, Lx, Ly, beta))
     {
         const state &current = coordinates[trialPart];
-        for (int l = 0; l < nPart; ++l)
+        for (int l : neighbors.query(current, new_coordinates))
         {
             if (l == trialPart) continue;
             const state &other = coordinates[l];
@@ -116,6 +117,7 @@ int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vecto
         new_coordinates.en_and_pr = new_coordinates.en_and_pr +
             (new_coordinates.ex_field_coeff - coordinates[trialPart].ex_field_coeff);
         center_of_mass_x += (new_coordinates.x - current.x) / nPart;
+        neighbors.move(trialPart, current, new_coordinates);
         coordinates[trialPart] = new_coordinates;
         if (angle_change) ACCEPTANCE_RATIO_r[1] += 1.0;
         else ACCEPTANCE_RATIO_m[1] += 1.0;

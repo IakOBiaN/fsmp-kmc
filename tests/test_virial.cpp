@@ -142,6 +142,56 @@ static void check_limits()
     check(v.energy == E_INF/inverse_rt && v.p_X == 0 && v.p_Y == 0, "total energy cap");
 }
 
+static void check_neighbor_grid()
+{
+    // Cross two 64-bit word boundaries and leave one extra storage slot.
+    const int n = 130;
+    vector<state> c(n + 1);
+    auto point = [](double x, double y) {
+        state p{};
+        p.x = x;
+        p.y = y;
+        p.damping_coeff = 1;
+        return p;
+    };
+    c[0] = point(0, 0);
+    c[63] = point(109, 87);
+    c[64] = point(10, 0); // exactly at the cutoff from the origin
+    c[65] = point(0, 44);
+    c[127] = point(55, 44);
+    c[128] = point(55, 1);
+    c[n] = c[0];
+    NeighborGrid grid(c, n, 110, 88, 10);
+    auto ids = [](NeighborGrid::Candidates range) {
+        vector<int> result;
+        for (int i : range) result.push_back(i);
+        return result;
+    };
+    const state origin = c[0], far = c[127];
+    check(ids(grid.query(point(110, 88))) == vector<int>({0, 63, 64}), "periodic corner");
+    check(ids(grid.query(origin, c[63])) == vector<int>({0, 63, 64}), "no duplicate neighbors");
+    check(ids(grid.query(origin, far)) == vector<int>({0, 63, 64, 127}), "old and new neighbors");
+    check(ids(grid.query(c[129])).empty(), "no interactions for zero damping");
+
+    auto move_to = [&](int i, const state &to) {
+        grid.move(i, c[i], to);
+        c[i] = to;
+    };
+    move_to(63, far);
+    move_to(0, state{});
+    move_to(129, origin);
+    check(ids(grid.query(origin)) == vector<int>({64, 129}), "update gas membership");
+    check(ids(grid.query(c[0], far)) == vector<int>({63, 127}), "move from gas to crystal");
+
+    // Compress Y until all rows must be included, then collapse X as well.
+    for (auto &p : c) p.y /= 4;
+    grid.rebuild(c, n, 110, 22, 10);
+    check(ids(grid.query(origin)) == vector<int>({64, 65, 129}), "strip search after resizing");
+    for (auto &p : c) p.x /= 10;
+    grid.rebuild(c, n, 11, 22, 10);
+    check(ids(grid.query(origin)) == vector<int>({63, 64, 65, 127, 128, 129}), "single search cell");
+}
+
 static void check_metropolis_trial()
 {
     synthetic_grid(360);
@@ -162,7 +212,8 @@ static void check_metropolis_trial()
     }
     c[1].en_and_pr = energies_and_forces(c[0], c[1], length, length, inverse_rt, true) / 2.0;
     auto accept = [&]() {
-        return accept_metropolis_trial(c, 2, 1, candidate, length, length, inverse_rt);
+        NeighborGrid neighbors(c, 2, length, length, max_dist);
+        return accept_metropolis_trial(c, neighbors, 1, candidate, length, length, inverse_rt);
     };
     RanGen.RandomInit(5123);
     CRandomSFMT0 reference(5123);
@@ -278,7 +329,7 @@ static void check_updates()
     check(FF(cut_index + 1, 0, 0) == 0, "single precision grid guard");
     vector<double> params;
     read_cell_file("../samples/cells/TMA_HCP_simple_2020.cell", params);
-    uc_in_x = 12; uc_in_y = 4; free_space = 0.24;
+    uc_in_x = 12; uc_in_y = 8; free_space = 0.24;
     lambda0 = sqrt(1.0/3); lambdam = 0; u_m = -10000;
     delta = 2; delta_angle = 60;
     int n = int(params[0])*uc_in_x*uc_in_y;
@@ -287,6 +338,7 @@ static void check_updates()
     generate_elongated_cell(params, c, lx, ly);
     PotentialEnergy(n, lx, ly, c, inverse_rt);
     double cm = center_of_mass(n, c);
+    NeighborGrid neighbors(c, n, lx, ly, max_dist);
     RanGen.RandomInit(12345);
 
     auto recompute = [&]() {
@@ -302,7 +354,7 @@ static void check_updates()
         }
     };
     for (int i = 0; i < 500; ++i)
-        Metropolis_iteration(n, lx, ly, inverse_rt, c, true, cm);
+        Metropolis_iteration(n, lx, ly, inverse_rt, c, neighbors, true, cm);
     check(ACCEPTANCE_RATIO_m[1] > 0 && ACCEPTANCE_RATIO_r[1] > 0, "Metropolis moves");
     recompute();
     TrialParticleSampler sampler(n);
@@ -310,7 +362,7 @@ static void check_updates()
     double dt = 0;
     for (int i = 0; i < 3000; ++i)
     {
-        Rosenbluth_iteration(lx, ly, n, c, dt, inverse_rt, sampler, trial, i == 0, cm);
+        Rosenbluth_iteration(lx, ly, n, c, neighbors, dt, inverse_rt, sampler, trial, i == 0, cm);
         if (dt > 0) ++moves;
     }
     check(moves > 0, "kMC moves");
@@ -378,6 +430,7 @@ int main()
         check_limits();
       }
     }
+    check_neighbor_grid();
     check_metropolis_trial();
     check_trial_sampler();
     check_double_grid();
