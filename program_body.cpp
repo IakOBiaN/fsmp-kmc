@@ -365,6 +365,7 @@ um_step = abs(um_step);
 					frame++;
 					write_xyz_file (xyz_name, nPart, density, Lx, Ly, temperature, coordinates, frame, 1, false);
 					PotentialEnergy(nPart, Lx, Ly, coordinates, beta);
+					sampler.invalidate_weights();
 					stats.recompute_sums(coordinates);
 					cout << int(iter*100.0/nIter) << " %" << endl;
 					percent = 0;

@@ -231,6 +231,25 @@ static void check_metropolis_trial()
     check(RanGen.Random() == reference.Random(), "overlap consumes no acceptance draw");
 }
 
+// Independent reference using a fresh maximum shift and a linear search.
+static int reference_trial(const vector<state> &c, int n, double beta, double r, double &dt)
+{
+    vector<double> prefix(n);
+    for (int i = 0; i < n; ++i)
+        prefix[i] = (2 * c[i].en_and_pr.energy - c[i].ex_field_coeff.energy) * beta;
+    const double largest = *max_element(prefix.begin(), prefix.end());
+    double total = 0;
+    for (double &v : prefix)
+    {
+        total += exp(v - largest);
+        v = total;
+    }
+    dt = exp(-largest - log(total));
+    int expected = 0;
+    while (expected < n - 1 && prefix[expected] / total <= r) ++expected;
+    return expected;
+}
+
 // Compare the cached sampler with a fresh, max-shifted distribution on
 // every draw. A separate generator also checks the number of draws used.
 static void check_trial_sampler()
@@ -242,22 +261,11 @@ static void check_trial_sampler()
     RanGen.RandomInit(9173);
     CRandomSFMT0 reference(9173);
     auto compare = [&](double beta) {
-        double z[n], prefix[n];
-        for (int i = 0; i < n; ++i)
-            z[i] = (2 * c[i].en_and_pr.energy - c[i].ex_field_coeff.energy) * beta;
-        const double largest = *max_element(z, z + n);
-        double total = 0;
-        for (int i = 0; i < n; ++i)
-        {
-            total += exp(z[i] - largest);
-            prefix[i] = total;
-        }
-        const double expected_dt = exp(-largest - log(total));
+        for (int i = 0; i < n; ++i) sampler.update_weight(i, c[i], beta);
         for (int draw = 0; draw < 32; ++draw)
         {
-            const double r = reference.Random();
-            int expected = 0;
-            while (expected < n - 1 && prefix[expected] / total <= r) ++expected;
+            double expected_dt;
+            int expected = reference_trial(c, n, beta, reference.Random(), expected_dt);
             double dt = 0;
             check(sampler.select(c, beta, dt) == expected, "cached kMC selection");
             check(sampler.current_trial(c, beta) == expected, "reuse pending kMC selection");
@@ -289,21 +297,27 @@ static void check_trial_sampler()
     c[0].en_and_pr.energy = -355;
     compare(1);
 
-    // Only one molecule has nonzero weight at each of these three draws.
+    // Only one molecule has nonzero weight at each of these four draws.
     // A resize followed by MMC should still require just one fresh draw.
     c[0].en_and_pr.energy = 355;
     double dt = 0;
+    sampler.update_weight(0, c[0], 1);
     check(sampler.select(c, 1, dt) == 0, "selection before resize");
     c[0].en_and_pr.energy = -355;
     c[1].en_and_pr.energy = 355;
-    sampler.invalidate_trial();
-    sampler.invalidate_trial();
-    check(sampler.current_trial(c, 1) == 1, "resample after external changes");
+    sampler.invalidate_weights();
+    check(sampler.current_trial(c, 1) == 0, "energy refresh preserves pending trial");
+    check(sampler.select(c, 1, dt) == 1, "new weights after energy refresh");
     c[1].en_and_pr.energy = -355;
     c[2].en_and_pr.energy = 355;
+    sampler.invalidate_trial();
+    sampler.invalidate_trial();
+    check(sampler.current_trial(c, 1) == 2, "resample after external changes");
+    c[2].en_and_pr.energy = -355;
+    c[3].en_and_pr.energy = 355;
     TrialParticleSampler next_point(n);
-    check(next_point.current_trial(c, 1) == 2, "fresh selection at next point");
-    for (int i = 0; i < 3; ++i) reference.Random();
+    check(next_point.current_trial(c, 1) == 3, "fresh selection at next point");
+    for (int i = 0; i < 4; ++i) reference.Random();
     check(RanGen.Random() == reference.Random(), "no extra draws on invalidation or retry");
 }
 
@@ -445,7 +459,8 @@ static void check_updates()
     recompute();
     TrialParticleSampler sampler(n);
     CRandomSFMT0 reference = RanGen;
-    reference.Random(); // initial molecule
+    double expected_dt;
+    int expected = reference_trial(c, n, inverse_rt, reference.Random(), expected_dt);
     int moves = 0;
     double dt = 0;
     for (int i = 0; i < 3000; ++i)
@@ -456,8 +471,10 @@ static void check_updates()
         if (dt > 0)
         {
             ++moves;
-            reference.Random(); // only accepted moves select another molecule
+            expected = reference_trial(c, n, inverse_rt, reference.Random(), expected_dt);
+            close_to(dt / expected_dt, 1, 2e-13, "incremental kMC time");
         }
+        check(sampler.current_trial(c, inverse_rt) == expected, "incremental kMC selection");
     }
     check(moves > 0 && moves < 3000, "both kMC moves and overlaps");
     check(RanGen.Random() == reference.Random(), "kMC overlaps retry without a fresh draw");

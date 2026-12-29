@@ -10,15 +10,65 @@ class TrialParticleSampler
     };
     vector<Weight> weights;
     vector<double> cumulative;
+    const double shift_limit = 0.5 * log(DBL_MAX);
     double shift = 0;
     int pending_trial = -1;
+    bool refresh_all = true;
+    size_t first_changed = 0;
+
+    static double exponent(const state &m, double beta)
+    {
+        return (2.0 * m.en_and_pr.energy - m.ex_field_coeff.energy) * beta;
+    }
+
+    void refresh(const vector<state> &coordinates, double beta)
+    {
+        double largest = -DBL_MAX;
+        for (size_t i = 0; i < weights.size(); ++i)
+        {
+            weights[i].z = exponent(coordinates[i], beta);
+            largest = max(largest, weights[i].z);
+        }
+        // Keep half the exponent range in reserve for the sum of weights.
+        if (abs(largest - shift) > shift_limit) shift = largest;
+        for (Weight &w : weights) w.value = exp(w.z - shift);
+        first_changed = 0;
+        refresh_all = false;
+    }
 
 public:
     explicit TrialParticleSampler(int n) : weights(n), cumulative(n) {}
 
     // A kMC overlap retries the same molecule. Changes outside kMC
     // invalidate the draw, so the next attempt samples the new state.
-    void invalidate_trial() { pending_trial = -1; }
+    void invalidate_trial()
+    {
+        pending_trial = -1;
+        invalidate_weights();
+    }
+
+    // A full energy recalculation may change rounding without invalidating
+    // the pending molecule. Refresh its distribution on the next draw.
+    void invalidate_weights() { refresh_all = true; }
+
+    void update_weight(size_t i, const state &m, double beta)
+    {
+        if (refresh_all) return;
+        Weight &w = weights[i];
+        const double z = exponent(m, beta);
+        if (w.z == z) return;
+
+        // Only a new high exponent or loss of the last sufficiently large
+        // one can require a different common shift. Check the full set then.
+        if (z - shift > shift_limit || (z - shift < -shift_limit && w.z - shift >= -shift_limit))
+        {
+            invalidate_weights();
+            return;
+        }
+        w.z = z;
+        w.value = exp(z - shift);
+        first_changed = min(first_changed, i);
+    }
 
     int current_trial(const vector<state> &coordinates, double beta)
     {
@@ -32,40 +82,24 @@ public:
 
     int select(const vector<state> &coordinates, double beta, double &dt_out)
     {
-        // Check the actual exponent, including changes from MMC, the external
-        // field and full energy recalculations after resizing the cell.
-        double largest = -DBL_MAX;
-        for (size_t i = 0; i < weights.size(); ++i)
-        {
-            const state &m = coordinates[i];
-            const double z = (2.0 * m.en_and_pr.energy - m.ex_field_coeff.energy) * beta;
-            largest = max(largest, z);
-            if (z != weights[i].z)
-            {
-                weights[i].z = z;
-                weights[i].value = -1; // stale, including when the old weight underflowed to zero
-            }
-        }
+        if (refresh_all) refresh(coordinates, beta);
 
-        // A common shift cancels in both the probabilities and dt. Keep it
-        // fixed for reuse, leaving half the exponent range for the sum.
-        const bool rescale = abs(largest - shift) > 0.5 * log(DBL_MAX);
-        if (rescale) shift = largest;
-
-        double sum = 0;
-        for (size_t i = 0; i < weights.size(); ++i)
+        // Keep the original summation order, including its rounding.
+        double sum = first_changed ? cumulative[first_changed - 1] : 0.0;
+        for (size_t i = first_changed; i < weights.size(); ++i)
         {
-            Weight &w = weights[i];
-            if (rescale || w.value < 0) w.value = exp(w.z - shift);
-            sum += w.value;
+            sum += weights[i].value;
             cumulative[i] = sum;
         }
-        for (double &p : cumulative) p /= sum;
+        first_changed = weights.size();
 
         // Combining the exponents avoids overflowing exp(-shift) when the
         // reciprocal of the total rate is still representable.
         dt_out = shift == 0 ? 1.0 / sum : exp(-shift - log(sum));
-        const auto it = upper_bound(cumulative.begin(), cumulative.end(), RanGen.Random());
+
+        // Normalize only the prefixes probed by the binary search.
+        const auto it = upper_bound(cumulative.begin(), cumulative.end(), RanGen.Random(),
+                                    [sum](double r, double prefix) { return r < prefix / sum; });
         pending_trial = it == cumulative.end() ? int(cumulative.size()) - 1 : int(it - cumulative.begin());
         return pending_trial;
     }
@@ -121,6 +155,8 @@ double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &
         const results before = coordinates[l].en_and_pr;
         coordinates[l].en_and_pr = coordinates[l].en_and_pr + delta_EP;
         stats.neighbor_changed(l, coordinates[l], before);
+        if (before.energy != coordinates[l].en_and_pr.energy)
+            sampler.update_weight(l, coordinates[l], beta);
         new_coordinates.en_and_pr = new_coordinates.en_and_pr + delta_EP;
       }
 		new_coordinates.en_and_pr = new_coordinates.en_and_pr + (new_coordinates.ex_field_coeff - coordinates[trialPart].ex_field_coeff);
@@ -129,6 +165,7 @@ double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &
 		stats.move(trialPart, coordinates[trialPart], new_coordinates, Lx);
 		coordinates[trialPart] = new_coordinates;
 
+		sampler.update_weight(trialPart, coordinates[trialPart], beta);
 		sampler.select(coordinates, beta, dt);
   }
   HC_radius = false;
