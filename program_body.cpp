@@ -78,8 +78,6 @@ double temperature = temp_from;
 double u_m = um_from;												// Parameter of the external field
 results EN_AND_PR_counter;											// energy and pressures in the system.
 double nPart_in_central_cell = 0;               					// molecules in central cell
-double nPart_in_gas = 0;											// molecules in gas phase
-double nPart_in_transition_zone = 0;								// molecules in nPart_in_transition_zone
 double ACCEPTANCE_RATIO_r[2] = {0, 0};								// 0 - not accepted steps of rotation, 1 - accepted steps of rotation
 double ACCEPTANCE_RATIO_m[2] = {0, 0};								// 0 - not accepted steps of move, 1 - accepted steps of move
 int BALANCE_STEPS;													// steps for balance statistics
@@ -129,10 +127,10 @@ int frame = 0; // For visualization purpose
 #include "write_xyz_file.h"
 #include "PotentialEnergy.h"
 #include "neighbor_grid.h"
+#include "Weighted_averages.h"
 #include "Metropolis_iteration.h"
 #include "Rosenbluth_iteration.h"
 #include "pressure_balance.h"
-#include "Weighted_averages.h"
 #include "Widom_test.h"
 #include "center_of_mass.h"
 #include "StructureGenerator.h"
@@ -343,7 +341,6 @@ um_step = abs(um_step);
 // Calculate initial energy
 	PotentialEnergy(nPart, Lx, Ly, coordinates, beta);
   center_of_mass_x = center_of_mass(nPart, coordinates);
-  weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
 	cout << endl << "_________INITIAL DATA_________" << endl;
 	cout << endl << "u_m: " << u_m << endl;
 	cout << endl << "Central cell" << endl;
@@ -360,6 +357,8 @@ um_step = abs(um_step);
 	double Pt = 0; // Integral time of the kinetic Monte Carlo run
 	TrialParticleSampler sampler(nPart);
 	NeighborGrid neighbors(coordinates, nPart, Lx, Ly, max_dist);
+	CellStatistics stats(coordinates, nPart, Lx);
+	const long long refresh_interval = 10LL * nPart; // 10 MCS in outer iterations
 	for(int iter = 1; iter <= nIter; iter++)
 		{
 			percent += 1;
@@ -368,6 +367,7 @@ um_step = abs(um_step);
 					frame++;
 					write_xyz_file (xyz_name, nPart, density, Lx, Ly, temperature, coordinates, frame, 1, false);
 					PotentialEnergy(nPart, Lx, Ly, coordinates, beta);
+					stats.recompute_sums(coordinates);
 					cout << int(iter*100.0/nIter) << " %" << endl;
 					percent = 0;
 				}
@@ -375,7 +375,7 @@ um_step = abs(um_step);
         //if it is begining (we need it for MMC too)
         if (iter < nIter * 0.02)
         {
-          Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, true, center_of_mass_x);
+          Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, stats, true, center_of_mass_x);
           dt = 1.0;
         }
         else
@@ -388,13 +388,13 @@ um_step = abs(um_step);
               //some MMC with small steps
               for (int mmc_iter = 0; mmc_iter < 250; mmc_iter++)
               {
-                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, true, center_of_mass_x);
+                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, stats, true, center_of_mass_x);
               }
               //we don't have dt for kMC now
               findTrialPart = true;
             }
             //usual kMC iteration
-            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, neighbors, dt, beta, sampler, trialPart, findTrialPart, center_of_mass_x);
+            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, neighbors, stats, dt, beta, sampler, trialPart, findTrialPart, center_of_mass_x);
             //after kMC iteration we have dt
             findTrialPart = false;
           }
@@ -404,15 +404,17 @@ um_step = abs(um_step);
               if (iter % 10 == 0)
               {
                 //usual MMC step
-                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, true, center_of_mass_x);
+                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, stats, true, center_of_mass_x);
               }
               else
               {
                 //MMC step like in kMC
-                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, false, center_of_mass_x);
+                Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, stats, false, center_of_mass_x);
               }
           }
         }
+
+        if (iter % refresh_interval == 0) stats.recompute_sums(coordinates);
 
 				balanceEq++;
 				BALANCE_STEPS = 1000;
@@ -423,17 +425,15 @@ um_step = abs(um_step);
 						sum_iterations += 1;
 						if (dt != 0.0)
 						{
-							weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
-							balance_count += nPart_in_central_cell*dt;
-							Energy += EN_AND_PR_counter.energy*dt;
-							press_X += EN_AND_PR_counter.p_X*dt;
-							press_Y += EN_AND_PR_counter.p_Y*dt;
-
-							pressure_change_over_interface(coordinates, nPart, Lx, Ly);
-							delta_p_over_interface += EN_AND_PR_counter.p_X*dt;
-
-							weighted_averages_in_gas(coordinates, nPart, Lx, Ly);
-							gas_density += nPart_in_gas*dt;
+							const CellSums &sums = stats.current();
+							// The constant-pressure diagnostic uses the last sampled count.
+							nPart_in_central_cell = sums.central_count;
+							balance_count += sums.central_count * dt;
+							Energy += sums.central.energy * dt;
+							press_X += sums.central.p_X * dt;
+							press_Y += sums.central.p_Y * dt;
+							delta_p_over_interface += sums.interface_pressure() * dt;
+							gas_density += sums.gas_count * dt;
 						}
 
 						if(((iter%(BALANCE_STEPS*nPart))==0 && iter != 0) || iter==nIterEq-1)
@@ -457,6 +457,7 @@ um_step = abs(um_step);
                   um_tunning_to_constant_pressure(Energy, u_m, delta_p_over_interface, Lx, Ly, nPart, coordinates, beta);
                 }
                 neighbors.rebuild(coordinates, nPart, Lx, Ly, max_dist);
+                stats.rebuild(coordinates, nPart, Lx);
 								AR_r = ACCEPTANCE_RATIO_r[1]/(ACCEPTANCE_RATIO_r[0]+ACCEPTANCE_RATIO_r[1]);
 								AR_m = ACCEPTANCE_RATIO_m[1]/(ACCEPTANCE_RATIO_m[0]+ACCEPTANCE_RATIO_m[1]);
 								cout << "AR_m: " << AR_m << " delta: " << delta << " AR_r: " << AR_r << " delta_ang: " << delta_angle << endl;
@@ -501,25 +502,21 @@ um_step = abs(um_step);
 					sum_iterations += 1;
 					if (dt != 0.0)
 					{
-						weighted_averages_in_central_cell(coordinates, nPart, Lx, Ly);
-						density += nPart_in_central_cell*dt;
-						Energy += EN_AND_PR_counter.energy*dt;
-						press_X += EN_AND_PR_counter.p_X*dt;
-						press_Y += EN_AND_PR_counter.p_Y*dt;
+						const CellSums &sums = stats.current();
+						density += sums.central_count * dt;
+						Energy += sums.central.energy * dt;
+						press_X += sums.central.p_X * dt;
+						press_Y += sums.central.p_Y * dt;
 
-						weighted_averages_in_gas(coordinates, nPart, Lx, Ly);
-						gas_density += nPart_in_gas*dt;
-						Energy_gas += EN_AND_PR_counter.energy*dt;
-						press_X_gas += EN_AND_PR_counter.p_X*dt;
-						press_Y_gas += EN_AND_PR_counter.p_Y*dt;
+						gas_density += sums.gas_count * dt;
+						Energy_gas += sums.gas.energy * dt;
+						press_X_gas += sums.gas.p_X * dt;
+						press_Y_gas += sums.gas.p_Y * dt;
 
-						weighted_averages_in_transition_zone(coordinates, nPart, Lx, Ly);
-						transition_zone_density += nPart_in_transition_zone*dt;
-						Energy_transition_zone += EN_AND_PR_counter.energy*dt;
-						press_X_transition_zone += EN_AND_PR_counter.p_X*dt;
-
-						pressure_change_over_interface(coordinates, nPart, Lx, Ly);
-						delta_p_over_interface += EN_AND_PR_counter.p_X*dt;
+						transition_zone_density += sums.transition_count * dt;
+						Energy_transition_zone += sums.transition_energy * dt;
+						press_X_transition_zone += sums.transition_px * dt;
+						delta_p_over_interface += sums.interface_pressure() * dt;
 					}
 
 					if (widom_test_index){Widom_test(nPart, coordinates, Lx, Ly, beta, N_test, e_test);}

@@ -56,7 +56,7 @@ public:
 };
 
 double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &coordinates,
-                            NeighborGrid &neighbors, double &dt, double &beta, TrialParticleSampler &sampler,
+                            NeighborGrid &neighbors, CellStatistics &stats, double &dt, double &beta, TrialParticleSampler &sampler,
                             int &trialPart, bool findTrialPart, double &center_of_mass_x)
 {
 	if (findTrialPart)
@@ -106,12 +106,15 @@ double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &
         old_EP = energies_and_forces(coordinates[trialPart], coordinates[l], Lx, Ly, beta, true);
         new_EP = energies_and_forces(coordinates[l], new_coordinates, Lx, Ly, beta, true);
         delta_EP = (new_EP - old_EP)/2.0;
+        const results before = coordinates[l].en_and_pr;
         coordinates[l].en_and_pr = coordinates[l].en_and_pr + delta_EP;
+        stats.neighbor_changed(l, coordinates[l], before);
         new_coordinates.en_and_pr = new_coordinates.en_and_pr + delta_EP;
       }
 		new_coordinates.en_and_pr = new_coordinates.en_and_pr + (new_coordinates.ex_field_coeff - coordinates[trialPart].ex_field_coeff);
 		center_of_mass_x += (new_coordinates.x - coordinates[trialPart].x) / nPart;
 		neighbors.move(trialPart, coordinates[trialPart], new_coordinates);
+		stats.move(trialPart, coordinates[trialPart], new_coordinates, Lx);
 		coordinates[trialPart] = new_coordinates;
 
 		trialPart = sampler.select(coordinates, beta, dt);

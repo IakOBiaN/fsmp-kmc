@@ -42,7 +42,7 @@ static bool accept_metropolis_trial(const vector<state> &coordinates, const Neig
 }
 
 int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vector <state> &coordinates,
-                         NeighborGrid &neighbors, bool usualStep, double &center_of_mass_x)
+                         NeighborGrid &neighbors, CellStatistics &stats, bool usualStep, double &center_of_mass_x)
 {
 //    double CC_max_coord = (Lx/16.0)*9.0, CC_min_coord = (Lx/16.0)*7.0;
 
@@ -111,13 +111,16 @@ int Metropolis_iteration(int &nPart, double &Lx, double &Ly, double &beta, vecto
             HC_radius = false;
             results new_pair = energies_and_forces(other, new_coordinates, Lx, Ly, beta, true);
             const results change = (new_pair - old_pair) / 2.0;
+            const results before = other.en_and_pr;
             coordinates[l].en_and_pr = coordinates[l].en_and_pr + change;
+            stats.neighbor_changed(l, other, before);
             new_coordinates.en_and_pr = new_coordinates.en_and_pr + change;
         }
         new_coordinates.en_and_pr = new_coordinates.en_and_pr +
             (new_coordinates.ex_field_coeff - coordinates[trialPart].ex_field_coeff);
         center_of_mass_x += (new_coordinates.x - current.x) / nPart;
         neighbors.move(trialPart, current, new_coordinates);
+        stats.move(trialPart, current, new_coordinates, Lx);
         coordinates[trialPart] = new_coordinates;
         if (angle_change) ACCEPTANCE_RATIO_r[1] += 1.0;
         else ACCEPTANCE_RATIO_m[1] += 1.0;

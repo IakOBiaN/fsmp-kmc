@@ -315,6 +315,51 @@ static void check_double_grid()
     check(FF(3, 2, 2) == 0, "double grid guard");
 }
 
+static void check_statistics_regions()
+{
+    // Lx = 32 makes the distance to the center equal to the field coordinate.
+    double lx = 32;
+    lambda0 = 0.5;
+    lambdam = 0;
+    u_m = -8;
+    vector<state> c;
+    for (int k : {0, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14})
+    {
+        state p{};
+        p.x = 16 + k;
+        p.damping_coeff = damping_field(p.x, lx);
+        p.ex_field_coeff = external_field(p.x, lx);
+        p.stat_weight = weights_for_central_cell(p.x, lx);
+        p.en_and_pr.energy = p.ex_field_coeff.energy + 8;
+        c.push_back(p);
+    }
+    const int n = 10; // k = 14 is spare storage
+    CellStatistics stats(c, n, lx);
+    const CellSums &s = stats.current();
+    check(s.central_count == 1.5 && s.central.energy == 12, "weighted central statistics");
+    check(s.gas_count == 1 && s.transition_count == 4, "strict region boundaries");
+    // The two damping ramps contribute -4 and -12, the external field -3.
+    close_to(s.interface_pressure(), -19, 1e-12, "interface pressure from both fields");
+
+    const results before = c[3].en_and_pr;
+    c[3].en_and_pr.energy += 2;
+    stats.neighbor_changed(3, c[3], before);
+    close_to(s.interface_pressure(), -20, 1e-12, "neighbor energy affects interface pressure");
+    stats.move(3, c[3], c[9], lx);
+    c[3] = c[9];
+    check(s.gas_count == 2 && s.transition_count == 3, "transfer between regions");
+    close_to(s.interface_pressure(), -12, 1e-12, "remove both gradients on transfer");
+
+    c[0].en_and_pr.energy += 1;
+    stats.recompute_sums(c);
+    check(s.central.energy == 13, "refresh sums after full energy calculation");
+    lambda0 = 0.25;
+    c[6].damping_coeff = damping_field(c[6].x, lx);
+    c[6].en_and_pr.energy = c[6].ex_field_coeff.energy + 4;
+    stats.rebuild(c, n, lx);
+    close_to(s.interface_pressure(), -6, 1e-12, "refresh gradients after field change");
+}
+
 static void check_updates()
 {
     read_forcefield("../samples/potentials/TMA_simple_2020_coarse_demo.v2.bin",
@@ -339,7 +384,27 @@ static void check_updates()
     PotentialEnergy(n, lx, ly, c, inverse_rt);
     double cm = center_of_mass(n, c);
     NeighborGrid neighbors(c, n, lx, ly, max_dist);
+    CellStatistics stats(c, n, lx);
     RanGen.RandomInit(12345);
+
+    // Compare the incremental sums with a fresh scan of the same stored
+    // energies, so that drift in the pair updates is tested separately.
+    auto check_sums = [&]() {
+        const CellSums full = CellStatistics(c, n, lx).current();
+        const CellSums &s = stats.current();
+        close_to(s.central_count, full.central_count, 1e-10, "central count");
+        close_to(s.central.energy, full.central.energy, 1e-5, "central energy");
+        close_to(s.central.p_X, full.central.p_X, 1e-5, "central X");
+        close_to(s.central.p_Y, full.central.p_Y, 1e-5, "central Y");
+        check(s.gas_count == full.gas_count && s.transition_count == full.transition_count,
+              "gas and transition counts");
+        close_to(s.gas.energy, full.gas.energy, 1e-5, "gas energy");
+        close_to(s.gas.p_X, full.gas.p_X, 1e-5, "gas X");
+        close_to(s.gas.p_Y, full.gas.p_Y, 1e-5, "gas Y");
+        close_to(s.transition_energy, full.transition_energy, 1e-5, "transition energy");
+        close_to(s.transition_px, full.transition_px, 1e-5, "transition X");
+        close_to(s.interface_pressure(), full.interface_pressure(), 1e-7, "interface pressure");
+    };
 
     auto recompute = [&]() {
         vector<state> fresh = c;
@@ -354,7 +419,10 @@ static void check_updates()
         }
     };
     for (int i = 0; i < 500; ++i)
-        Metropolis_iteration(n, lx, ly, inverse_rt, c, neighbors, true, cm);
+    {
+        Metropolis_iteration(n, lx, ly, inverse_rt, c, neighbors, stats, true, cm);
+        check_sums();
+    }
     check(ACCEPTANCE_RATIO_m[1] > 0 && ACCEPTANCE_RATIO_r[1] > 0, "Metropolis moves");
     recompute();
     TrialParticleSampler sampler(n);
@@ -362,7 +430,8 @@ static void check_updates()
     double dt = 0;
     for (int i = 0; i < 3000; ++i)
     {
-        Rosenbluth_iteration(lx, ly, n, c, neighbors, dt, inverse_rt, sampler, trial, i == 0, cm);
+        Rosenbluth_iteration(lx, ly, n, c, neighbors, stats, dt, inverse_rt, sampler, trial, i == 0, cm);
+        check_sums();
         if (dt > 0) ++moves;
     }
     check(moves > 0, "kMC moves");
@@ -434,6 +503,7 @@ int main()
     check_metropolis_trial();
     check_trial_sampler();
     check_double_grid();
+    check_statistics_regions();
     check_updates();
     cout << "OK  pair virials, symmetry, grid boundaries and MC updates" << endl;
 }

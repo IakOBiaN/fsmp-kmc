@@ -24,7 +24,7 @@ inline double folded_angle(double angle)
 
 // Add the diagonal virial for this periodic image when requested. The
 // damping coefficients are held fixed for the intermolecular derivative.
-// The field gradients enter pressure_change_over_interface separately.
+// The field gradients enter the interface pressure separately.
 inline void energy_calculation(const state &molA, const state &molB, double & /*Lx*/, double & /*Ly*/,
                                double &beta, double &r, double x, double y, double &en,
                                results *virial = nullptr)
