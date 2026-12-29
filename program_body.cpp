@@ -85,8 +85,6 @@ double density, gas_density, transition_zone_density;				// Actual density of th
 double lambda0 = sqrt(temperature / temperature_in_transition_zone);
 
 bool HC_radius = false;                         					// Are we inside hard core radius (min_dist)?
-bool findTrialPart = true;                      					// Condition for additional calculation of trialPart in kMC
-int trialPart;
 double sigma_2; // sigma in nm^2
 
 #include "read_forcefield.h"
@@ -390,13 +388,10 @@ um_step = abs(um_step);
               {
                 Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, stats, true, center_of_mass_x);
               }
-              //we don't have dt for kMC now
-              findTrialPart = true;
+              sampler.invalidate_trial();
             }
             //usual kMC iteration
-            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, neighbors, stats, dt, beta, sampler, trialPart, findTrialPart, center_of_mass_x);
-            //after kMC iteration we have dt
-            findTrialPart = false;
+            dt = Rosenbluth_iteration(Lx, Ly, nPart, coordinates, neighbors, stats, dt, beta, sampler, center_of_mass_x);
           }
           else
           {
@@ -458,6 +453,7 @@ um_step = abs(um_step);
                 }
                 neighbors.rebuild(coordinates, nPart, Lx, Ly, max_dist);
                 stats.rebuild(coordinates, nPart, Lx);
+                sampler.invalidate_trial();
 								AR_r = ACCEPTANCE_RATIO_r[1]/(ACCEPTANCE_RATIO_r[0]+ACCEPTANCE_RATIO_r[1]);
 								AR_m = ACCEPTANCE_RATIO_m[1]/(ACCEPTANCE_RATIO_m[0]+ACCEPTANCE_RATIO_m[1]);
 								cout << "AR_m: " << AR_m << " delta: " << delta << " AR_r: " << AR_r << " delta_ang: " << delta_angle << endl;

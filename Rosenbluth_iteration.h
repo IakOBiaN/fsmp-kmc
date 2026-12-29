@@ -11,9 +11,24 @@ class TrialParticleSampler
     vector<Weight> weights;
     vector<double> cumulative;
     double shift = 0;
+    int pending_trial = -1;
 
 public:
     explicit TrialParticleSampler(int n) : weights(n), cumulative(n) {}
+
+    // A kMC overlap retries the same molecule. Changes outside kMC
+    // invalidate the draw, so the next attempt samples the new state.
+    void invalidate_trial() { pending_trial = -1; }
+
+    int current_trial(const vector<state> &coordinates, double beta)
+    {
+        if (pending_trial < 0)
+        {
+            double unused_dt;
+            select(coordinates, beta, unused_dt);
+        }
+        return pending_trial;
+    }
 
     int select(const vector<state> &coordinates, double beta, double &dt_out)
     {
@@ -51,19 +66,16 @@ public:
         // reciprocal of the total rate is still representable.
         dt_out = shift == 0 ? 1.0 / sum : exp(-shift - log(sum));
         const auto it = upper_bound(cumulative.begin(), cumulative.end(), RanGen.Random());
-        return it == cumulative.end() ? int(cumulative.size()) - 1 : int(it - cumulative.begin());
+        pending_trial = it == cumulative.end() ? int(cumulative.size()) - 1 : int(it - cumulative.begin());
+        return pending_trial;
     }
 };
 
 double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &coordinates,
                             NeighborGrid &neighbors, CellStatistics &stats, double &dt, double &beta, TrialParticleSampler &sampler,
-                            int &trialPart, bool findTrialPart, double &center_of_mass_x)
+                            double &center_of_mass_x)
 {
-	if (findTrialPart)
-	{
-		double unused_dt = 0;
-		trialPart = sampler.select(coordinates, beta, unused_dt);
-	}
+	const int trialPart = sampler.current_trial(coordinates, beta);
 
 	state new_coordinates = coordinates[trialPart]; // Make a clone of trail particle
 	results delta_EP;
@@ -117,7 +129,7 @@ double Rosenbluth_iteration(double &Lx, double &Ly, int &nPart, vector <state> &
 		stats.move(trialPart, coordinates[trialPart], new_coordinates, Lx);
 		coordinates[trialPart] = new_coordinates;
 
-		trialPart = sampler.select(coordinates, beta, dt);
+		sampler.select(coordinates, beta, dt);
   }
   HC_radius = false;
   return dt;

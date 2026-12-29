@@ -260,6 +260,7 @@ static void check_trial_sampler()
             while (expected < n - 1 && prefix[expected] / total <= r) ++expected;
             double dt = 0;
             check(sampler.select(c, beta, dt) == expected, "cached kMC selection");
+            check(sampler.current_trial(c, beta) == expected, "reuse pending kMC selection");
             close_to(dt / expected_dt, 1, 2e-13, "cached kMC time");
         }
     };
@@ -287,6 +288,23 @@ static void check_trial_sampler()
     compare(1);
     c[0].en_and_pr.energy = -355;
     compare(1);
+
+    // Only one molecule has nonzero weight at each of these three draws.
+    // A resize followed by MMC should still require just one fresh draw.
+    c[0].en_and_pr.energy = 355;
+    double dt = 0;
+    check(sampler.select(c, 1, dt) == 0, "selection before resize");
+    c[0].en_and_pr.energy = -355;
+    c[1].en_and_pr.energy = 355;
+    sampler.invalidate_trial();
+    sampler.invalidate_trial();
+    check(sampler.current_trial(c, 1) == 1, "resample after external changes");
+    c[1].en_and_pr.energy = -355;
+    c[2].en_and_pr.energy = 355;
+    TrialParticleSampler next_point(n);
+    check(next_point.current_trial(c, 1) == 2, "fresh selection at next point");
+    for (int i = 0; i < 3; ++i) reference.Random();
+    check(RanGen.Random() == reference.Random(), "no extra draws on invalidation or retry");
 }
 
 // A float64 input must keep bits beyond the precision of float32. Load it
@@ -426,15 +444,23 @@ static void check_updates()
     check(ACCEPTANCE_RATIO_m[1] > 0 && ACCEPTANCE_RATIO_r[1] > 0, "Metropolis moves");
     recompute();
     TrialParticleSampler sampler(n);
-    int trial = 0, moves = 0;
+    CRandomSFMT0 reference = RanGen;
+    reference.Random(); // initial molecule
+    int moves = 0;
     double dt = 0;
     for (int i = 0; i < 3000; ++i)
     {
-        Rosenbluth_iteration(lx, ly, n, c, neighbors, stats, dt, inverse_rt, sampler, trial, i == 0, cm);
+        Rosenbluth_iteration(lx, ly, n, c, neighbors, stats, dt, inverse_rt, sampler, cm);
         check_sums();
-        if (dt > 0) ++moves;
+        for (int j = 0; j < 3; ++j) reference.Random(); // x, y, angle
+        if (dt > 0)
+        {
+            ++moves;
+            reference.Random(); // only accepted moves select another molecule
+        }
     }
-    check(moves > 0, "kMC moves");
+    check(moves > 0 && moves < 3000, "both kMC moves and overlaps");
+    check(RanGen.Random() == reference.Random(), "kMC overlaps retry without a fresh draw");
     recompute();
 
     // Both directions of pressure balancing must preserve the X profile.
