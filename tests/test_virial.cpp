@@ -142,6 +142,35 @@ static void check_limits()
     check(v.energy == E_INF/inverse_rt && v.p_X == 0 && v.p_Y == 0, "total energy cap");
 }
 
+static void check_periodic_overlap()
+{
+    synthetic_grid(120); // hard-core radius 5, cutoff 10
+    double lx = 12, ly = 14;
+    state a = {}, b = {};
+    a.damping_coeff = b.damping_coeff = 1;
+    a.x = 1; a.y = 13;
+    b.x = 10; b.y = 3;
+
+    // The nearest image crosses both boundaries, with offsets (-3, 4).
+    HC_radius = false;
+    check_HC(a, b, lx, ly);
+    check(HC_radius, "periodic corner at hard-core radius");
+    b.x = nextafter(10.0, 0.0);
+    check_HC(a, b, lx, ly);
+    check(HC_radius, "previous overlap preserved");
+    HC_radius = false;
+    check_HC(a, b, lx, ly);
+    check(!HC_radius, "just outside periodic hard core");
+
+    b.x = 11;
+    check_HC(b, a, lx, ly);
+    check(HC_radius, "reversed periodic overlap");
+    HC_radius = false;
+    b.damping_coeff = 0;
+    check_HC(a, b, lx, ly);
+    check(!HC_radius, "zero damping suppresses periodic overlap");
+}
+
 static void check_neighbor_grid()
 {
     // Cross two 64-bit word boundaries and leave one extra storage slot.
@@ -542,6 +571,7 @@ int main()
         check_limits();
       }
     }
+    check_periodic_overlap();
     check_neighbor_grid();
     check_metropolis_trial();
     check_trial_sampler();

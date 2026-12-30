@@ -118,42 +118,17 @@ results energies_and_forces(const state &molA, const state &molB, double &Lx, do
     return total;
 }
 
-int check_HC(const state &molA, const state &molB, double &Lx, double &Ly)
+// For an overlap only the shortest distance matters, even in a small cell.
+inline double nearest_distance(double a, double b, double length)
 {
-  if ((molA.damping_coeff == 0) || (molB.damping_coeff == 0))
-  {
+    return min(abs(b - a), min(abs(b - length - a), abs(b + length - a)));
+}
+
+int check_HC(const state &a, const state &b, double &Lx, double &Ly)
+{
+    if (HC_radius || a.damping_coeff == 0 || b.damping_coeff == 0) return 0;
+    const double x = nearest_distance(a.x, b.x, Lx);
+    const double y = nearest_distance(a.y, b.y, Ly);
+    HC_radius = x*x + y*y <= min_dist_2;
     return 0;
-  }
-	double r2;	// Distance sqaured
-	double dist_x, dist_y;	// Distance between A and B molecules along x and y axies
-	double dist_x_2, dist_y_2;
-
-
-//		double r0 = 7.5877; // Hard core radius in A
-	state molB_clone = molB;
-
-	for (int id = -1; id < 2; id++)
-	{
-     if (HC_radius) {break;}
-		 dist_x = 0;
-		 dist_y = 0;
-		 molB_clone.x = molB.x + id*Lx;
-		 dist_x = molB_clone.x - molA.x;
-		 dist_x_2 = dist_x*dist_x;
-		 if (dist_x_2 > max_dist_2) {continue;}
-		 for (int jd = -1; jd < 2; jd++)
-		 {
-				molB_clone.y = molB.y + jd*Ly;
-				dist_y = molB_clone.y - molA.y;
-				dist_y_2 = dist_y*dist_y;
-				if (dist_y_2 > max_dist_2) {continue;}
-				r2 = dist_x_2 + dist_y_2;
-				if (r2 <= min_dist_2)
-				{
-					HC_radius = true;
-					break;
-				}
-		 }
-	}
-  return 0;
 }
