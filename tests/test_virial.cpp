@@ -557,6 +557,13 @@ int main()
       for (int period : {120, 360})
       {
         synthetic_grid(period);
+        const double below = nextafter(ff_fold_deg, 0.0);
+        const double above = nextafter(ff_fold_deg, 2 * ff_fold_deg);
+        check(folded_angle(below) == below, "angle just below period");
+        check(folded_angle(-below) == ff_fold_deg - below, "negative angle within period");
+        check(folded_angle(ff_fold_deg) == 0 && folded_angle(-ff_fold_deg) == 0, "full period");
+        check(folded_angle(above) == above - ff_fold_deg, "angle just above period");
+        check(folded_angle(-above) == below, "negative angle beyond period");
         check_pair(6.33, 0.47*da, 2.12*da);
         check_pair(7.0, 2.23*da, 3.7*da);
         check_pair(7.25, 0, -2.4*da);

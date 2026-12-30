@@ -16,7 +16,7 @@ void configure_cutoff()
 
 inline double folded_angle(double angle)
 {
-    angle = fmod(angle, ff_fold_deg);
+    if (abs(angle) >= ff_fold_deg) angle = fmod(angle, ff_fold_deg);
     if (angle < 0) angle += ff_fold_deg;
     // Roundoff at the upper endpoint must not put the next node off the grid.
     return (angle >= ff_fold_deg || angle / da >= ff_nang - 1) ? 0.0 : angle;
