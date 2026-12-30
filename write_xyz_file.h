@@ -38,7 +38,7 @@ void write_xyz_file (string name, int &nPart, double & /*density*/, double &Lx, 
 				double x = coordinates[i].x + molecule_model[a].x * coordinates[i].cos_phi - molecule_model[a].y * coordinates[i].sin_phi;
 				double y = coordinates[i].y + molecule_model[a].x * coordinates[i].sin_phi + molecule_model[a].y * coordinates[i].cos_phi;
 				fileOutput << molecule_model[a].element << " " << x << " " << y << " " << molecule_model[a].z
-				           << " " << lambda << " " << u_ext << endl;
+				           << " " << lambda << " " << u_ext << '\n';
 			}
 		}
 	fileOutput.close();
