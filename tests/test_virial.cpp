@@ -509,6 +509,18 @@ static void check_updates()
     check(RanGen.Random() == reference.Random(), "kMC overlaps retry without a fresh draw");
     recompute();
 
+    // A single sampled height still needs the normal pressure correction.
+    const BalancePressures expand = {0, 2, 1, 0};
+    HeightBalance short_run;
+    close_to(short_run.next(100, expand, true, true), 100.005, 1e-12, "single height");
+
+    // Only the final correction uses the mean of the sampled, pre-resize heights.
+    HeightBalance heights;
+    heights.next(90, expand, false, false);
+    heights.next(99, expand, true, false);
+    close_to(heights.next(100, expand, true, false), 100.005, 1e-12, "intermediate height");
+    close_to(heights.next(104, expand, true, true), 101, 1e-12, "mean height");
+
     // Both directions of pressure balancing must preserve the X profile.
     stabilization_mask = true;
     generate_elongated_cell(params, c, lx, ly);
@@ -528,7 +540,8 @@ static void check_updates()
         close_to(p.analytical_x, 3.5 * unit, 1e-12, "gas plus interface");
         close_to(p.virial_x, (3.5 + direction) * unit, 1e-12, "full virial X");
         close_to(p.virial_y, (3.5 + direction * 0.25) * unit, 1e-12, "full virial Y");
-        pressure_balance_y(p, lx, ly, n, c, inverse_rt);
+        HeightBalance balance;
+        resize_y(balance.next(ly, p, false, true), lx, ly, n, c, inverse_rt);
         check(lx == old_lx, "fixed Lx");
         close_to(ly, old_ly * scale, 1e-12, "Ly correction");
         for (int i = 0; i < n; ++i)

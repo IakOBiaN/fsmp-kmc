@@ -80,7 +80,6 @@ results EN_AND_PR_counter;											// energy and pressures in the system.
 double nPart_in_central_cell = 0;               					// molecules in central cell
 double ACCEPTANCE_RATIO_r[2] = {0, 0};								// 0 - not accepted steps of rotation, 1 - accepted steps of rotation
 double ACCEPTANCE_RATIO_m[2] = {0, 0};								// 0 - not accepted steps of move, 1 - accepted steps of move
-int BALANCE_STEPS;													// steps for balance statistics
 double density, gas_density, transition_zone_density;				// Actual density of the layer in mkMol per m^2
 double lambda0 = sqrt(temperature / temperature_in_transition_zone);
 
@@ -333,6 +332,9 @@ um_step = abs(um_step);
 	ACCEPTANCE_RATIO_m[1] = 0; // accepted translations
 	int balanceEq = 0;
 	double balance_count = 0;
+	const int balance_interval = 1000 * nPart;
+	const int balance_skip = balance_interval / 10;
+	HeightBalance heights;
   double center_of_mass_x = 0;
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -413,8 +415,7 @@ um_step = abs(um_step);
         if (iter % refresh_interval == 0) stats.recompute_sums(coordinates);
 
 				balanceEq++;
-				BALANCE_STEPS = 1000;
-				if((iter < nIterEq) && (balanceEq > nPart*0.1*BALANCE_STEPS))
+				if (iter < nIterEq && balanceEq > balance_skip)
 					{
 						Pt += dt;
 						// Keep the balance window on its original iteration schedule.
@@ -432,7 +433,7 @@ um_step = abs(um_step);
 							gas_density += sums.gas_count * dt;
 						}
 
-						if(((iter%(BALANCE_STEPS*nPart))==0 && iter != 0) || iter==nIterEq-1)
+						if (iter % balance_interval == 0 || iter == nIterEq - 1)
 							{
 								Energy /= Pt;
 								press_X /= Pt;
@@ -447,7 +448,12 @@ um_step = abs(um_step);
                 cout << "Lx: " << Lx << " Ly: " << Ly << " density: " << balance_count*4e26/(Lx*Ly*N_a) << " Um: " << u_m << endl;
                 cout << "P_X_vir: " << p.virial_x << "\tP_Y_vir: " << p.virial_y << " mN/m" << endl;
                 cout << "P_X_an: " << p.analytical_x << " Gas phase pressure: " << p.gas << " mN/m" << endl;
-                pressure_balance_y(p, Lx, Ly, nPart, coordinates, beta);
+                // At constant pressure the external field is still being tuned.
+                const bool sample_height = !constant_pressure && iter > nIterEq / 2;
+                // A short remainder inside the settling period has no further correction.
+                const bool last_balance = nIterEq - 1 - iter <= balance_skip;
+                const double next_ly = heights.next(Ly, p, sample_height, last_balance);
+                resize_y(next_ly, Lx, Ly, nPart, coordinates, beta);
                 if (constant_pressure)
                 {
                   um_tunning_to_constant_pressure(Energy, u_m, delta_p_over_interface, Lx, Ly, nPart, coordinates, beta);

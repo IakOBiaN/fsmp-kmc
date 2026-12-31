@@ -51,11 +51,29 @@ BalancePressures balance_pressures(double excess_x, double excess_y, double inte
             pg + interface_force * 1e23 / (N_a * Ly), pg};
 }
 
-void pressure_balance_y(const BalancePressures &p, double Lx, double &Ly, int &nPart, vector <state> &coordinates, double &beta)
+struct HeightBalance
+{
+    double sum = 0;
+    int samples = 0;
+
+    double next(double Ly, const BalancePressures &p, bool sample, bool last)
+    {
+        // Use the heights at which pressure was measured, before resizing.
+        if (sample)
+        {
+            sum += Ly;
+            ++samples;
+        }
+        if (last && samples >= 2) return sum / samples;
+
+        const double dL = 0.00005 * Ly;
+        return p.analytical_x < p.virial_y ? Ly + dL : Ly - dL;
+    }
+};
+
+void resize_y(double Ly_new, double Lx, double &Ly, int &nPart, vector <state> &coordinates, double &beta)
 {
     // Keep the field profile and gas region along X fixed.
-    const double dL = 0.00005 * Ly;
-    const double Ly_new = p.analytical_x < p.virial_y ? Ly + dL : Ly - dL;
     const double scale_y = Ly_new / Ly;
     mask_rescale(1.0, scale_y);
     for (int i = 0; i < nPart; ++i)
