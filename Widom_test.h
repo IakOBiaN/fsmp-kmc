@@ -1,4 +1,4 @@
-void Widom_test(int &nPart, vector <state> &coordinates, double &Lx, double &Ly, double &beta, int &N_test, double &e_test)
+void Widom_test(int &nPart, vector <state> &coordinates, double &Lx, double &Ly, double &beta, int64_t &N_test, double &e_test)
 {
   state test_particle;
   double test_particle_energy = 0;

@@ -16,7 +16,7 @@ void write_xyz_file (string name, int &nPart, double & /*density*/, double &Lx, 
 {
 	if (init) {ofstream fileOutput(name.c_str(), ios_base::trunc);fileOutput.close();}
 	ofstream fileOutput(name.c_str(), ios_base::app);
-	fileOutput << nPart * (int)molecule_model.size() << endl;
+	fileOutput << nPart * molecule_model.size() << endl;
 	fileOutput << "Lattice=\"" << Lx << " 0 0 0 " << Ly << " 0 0 0 1\" "
 	           << "Properties=species:S:1:pos:R:3:lambda:R:1:u_ext:R:1" << endl;
 

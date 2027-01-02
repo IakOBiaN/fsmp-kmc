@@ -205,8 +205,8 @@ void read_parameters(const char * path)
 			stringstream ss(value);
 			string tok;
 			while (ss >> tok) { unit_cell_params.push_back(param_double(file, lineno, key, tok)); }
-			if (unit_cell_params.size() < 6 ||
-			    (int)unit_cell_params.size() != 3 + 3 * (int)unit_cell_params[0])
+			if (unit_cell_params.size() < 6 || unit_cell_params.size() % 3 != 0 ||
+			    unit_cell_params[0] != unit_cell_params.size() / 3 - 1)
 			{
 				param_error(file, lineno, "key \"unit_cell\" must hold: mols_per_cell cell_x cell_y, then r theta phi for every molecule (3 + 3*mols_per_cell numbers)");
 			}
@@ -304,8 +304,8 @@ void read_parameters(const char * path)
 	}
 	if (!unit_cell_params.empty())
 	{
-		param_require(unit_cell_params[0] == floor(unit_cell_params[0]), file, "unit_cell",
-		              "must start with a whole number of molecules per cell");
+		param_require(unit_cell_params[0] <= INT_MAX / 9, file, "unit_cell",
+		              "has too many molecules for the optimizer's 3x3 tiling");
 		param_require(unit_cell_params[1] > 0 && unit_cell_params[2] > 0, file, "unit_cell",
 		              "must have positive cell sides");
 	}

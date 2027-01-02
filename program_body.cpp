@@ -132,7 +132,13 @@ int frame = 0; // For visualization purpose
 #include "center_of_mass.h"
 #include "StructureGenerator.h"
 
-int main(int argc, char ** argv)
+// Each factor fits in a signed int, but a full run can exceed 2^31 iterations.
+constexpr int64_t mc_iterations(int steps, int particles)
+{
+    return int64_t(steps) * particles;
+}
+
+int main(int argc, char ** argv) try
 {
 	if (argc == 2 && string(argv[1]) == "--version")
 	{
@@ -221,7 +227,7 @@ int main(int argc, char ** argv)
  double press_X_transition_zone = 0, Energy_transition_zone = 0, transition_zone_density = 0;
  double delta_p_over_interface = 0;
  double AR_r, AR_m;
- int N_test;																			// Counter for attempts to insert the test particle in Widom's algorythm
+ int64_t N_test; // Widom insertion attempts
  double e_test;																	// Counter for energy change due to the insertion of the test particle
 
  ////////////////////////////////////////////////////////////
@@ -229,14 +235,10 @@ int main(int argc, char ** argv)
  ////////////////////////////////////////////////////////////
 
  double Lx, Ly;  // Linear size of the system in A
- vector <state> coordinates(5000); // Vector of the molecules coordinates, angles and charges
+ vector <state> coordinates;
 
 	// Generating the initial structure for sequential MC simulation
-  if (structure_name != "calculate")
-  {
-	   generate_elongated_cell(unit_cell_params, coordinates, Lx, Ly);
-  }
-  else
+  if (structure_name == "calculate")
   {
     calculate_unit_cell_params();
     generate_structure(unit_cell_params, coordinates, Lx, Ly);
@@ -248,25 +250,15 @@ int main(int argc, char ** argv)
       return 0;
     }
   }
-  int nPart = unit_cell_params[0] * uc_in_x * uc_in_y;
+  generate_elongated_cell(unit_cell_params, coordinates, Lx, Ly);
+  int nPart = int(coordinates.size());
 
 	/////////////////////////////
 	// Set the Monte Carlo run //
 	/////////////////////////////
-	// The iteration counters are ints, so the product must fit in one: an
-	// overflow here would silently run a negative number of iterations
-	// instead of the long run that was asked for.
-	if ((long long)nSteps * nPart > (long long)INT_MAX)
-	{
-		cerr << "ERROR: nSteps (" << nSteps << ") x " << nPart << " particles = "
-		     << (long long)nSteps * nPart << " iterations, which does not fit in a 32-bit"
-		     << " integer; reduce nSteps or the number of unit cells" << endl;
-		exit(1);
-	}
-	int nIter = nSteps * nPart; // convert the MCS to iterations
-	int nIterEq = nStepsEq * nPart;
-	//vector <double> pressure_stat(nIter - nIterEq);
-	//vector <double> energy_stat(nIter - nIterEq);
+	const int64_t nIter = mc_iterations(nSteps, nPart);
+	const int64_t nIterEq = mc_iterations(nStepsEq, nPart);
+	const int64_t initial_mmc = (nIter - 1) / 50; // iter < 2% of the run
 
 	// Clear up the xyz file
 	write_xyz_file (xyz_name, nPart, density, Lx, Ly, temperature, coordinates, 0, 1, true);
@@ -330,10 +322,10 @@ um_step = abs(um_step);
 	ACCEPTANCE_RATIO_r[1] = 0;  // accepted rotations
 	ACCEPTANCE_RATIO_m[0] = 0;  // rejected translations
 	ACCEPTANCE_RATIO_m[1] = 0; // accepted translations
-	int balanceEq = 0;
+	int64_t balanceEq = 0;
 	double balance_count = 0;
-	const int balance_interval = 1000 * nPart;
-	const int balance_skip = balance_interval / 10;
+	const int64_t balance_interval = mc_iterations(1000, nPart);
+	const int64_t balance_skip = balance_interval / 10;
 	HeightBalance heights;
   double center_of_mass_x = 0;
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -351,18 +343,17 @@ um_step = abs(um_step);
 	//////////////////////////////////////////////////
 	//             Monte Carlo Simulation           //
 	//////////////////////////////////////////////////
-	double sum_iterations = 0;
-	double percent = 0;
+	int64_t sum_iterations = 0;
+	int64_t since_frame = 0;
 	double dt = 0; // Time step in kMC. For MMC it should always be 1.0
 	double Pt = 0; // Integral time of the kinetic Monte Carlo run
 	TrialParticleSampler sampler(nPart);
 	NeighborGrid neighbors(coordinates, nPart, Lx, Ly, max_dist);
 	CellStatistics stats(coordinates, nPart, Lx);
-	const long long refresh_interval = 10LL * nPart; // 10 MCS in outer iterations
-	for(int iter = 1; iter <= nIter; iter++)
+	const int64_t refresh_interval = mc_iterations(10, nPart);
+	for (int64_t iter = 1; iter <= nIter; ++iter)
 		{
-			percent += 1;
-			if(percent > nIter / 100.0)
+			if (++since_frame > nIter / 100)
 				{
 					frame++;
 					write_xyz_file (xyz_name, nPart, density, Lx, Ly, temperature, coordinates, frame, 1, false);
@@ -370,11 +361,11 @@ um_step = abs(um_step);
 					sampler.invalidate_weights();
 					stats.recompute_sums(coordinates);
 					cout << int(iter*100.0/nIter) << " %" << endl;
-					percent = 0;
+					since_frame = 0;
 				}
 
         //if it is begining (we need it for MMC too)
-        if (iter < nIter * 0.02)
+        if (iter <= initial_mmc)
         {
           Metropolis_iteration(nPart, Lx, Ly, beta, coordinates, neighbors, stats, true, center_of_mass_x);
           dt = 1.0;
@@ -624,4 +615,9 @@ um_step = abs(um_step);
 }
 
  return 0;
+}
+catch (const std::bad_alloc &)
+{
+    cerr << "ERROR: not enough memory for this simulation" << endl;
+    return 1;
 }

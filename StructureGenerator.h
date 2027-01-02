@@ -1,5 +1,14 @@
 void generate_elongated_cell(vector <double> &params, vector <state> &coordinates, double &Lx, double &Ly)
 {
+  // Particle indices are ints. Check before multiplying the three factors.
+  const int per_cell = int(params[0]);
+  if (per_cell > INT_MAX / uc_in_x / uc_in_y)
+  {
+    cerr << "ERROR: too many molecules for particle indices: " << per_cell
+         << " per cell x uc_in_x=" << uc_in_x << " x uc_in_y=" << uc_in_y << endl;
+    exit(1);
+  }
+  coordinates.resize(per_cell * uc_in_x * uc_in_y);
   results empty_field;
   double x_uc = params[1];
   double y_uc = params[2];
@@ -9,14 +18,6 @@ void generate_elongated_cell(vector <double> &params, vector <state> &coordinate
   double shift_of_structure = (Lx - full_Lx) / 2.0;
   Ly = y_uc * uc_in_y;
   int molecules = 0;
-
-  int needed = (int)params[0] * uc_in_x * uc_in_y;
-  if (needed > (int)coordinates.size())
-  {
-    cerr << "ERROR: structure needs " << needed << " molecules, but the coordinates buffer holds only "
-         << coordinates.size() << ". Increase its capacity in program_body.cpp (vector<state> coordinates)." << endl;
-    exit(1);
-  }
 
   for(int i = 0; i < uc_in_x; i++)
   {
@@ -32,7 +33,7 @@ void generate_elongated_cell(vector <double> &params, vector <state> &coordinate
       molecules++;
       for (int mol = 1; mol < params[0]; mol++)
       {
-        int number = 3 + mol * 3;
+        size_t number = 3 + size_t(mol) * 3;
         coordinates[molecules].x = coordinates[molecules - 1].x + params[number] * cos(params[number + 1] / 180.0 * PI);
         coordinates[molecules].y = coordinates[molecules - 1].y + params[number] * sin(params[number + 1] / 180.0 * PI);
         coordinates[molecules].x = PBC2D(Lx, coordinates[molecules].x);
@@ -163,6 +164,7 @@ void generate_structure(vector <double> &params, vector <state> &coordinates, do
   double beta = 1.0 / (R * 300);
   int n_params = (int)params.size();
   int N = (int)params[0] * 3 * 3;
+  coordinates.resize(N);
 
   // Optimizable degrees of freedom, split by type: lengths in A, angles in degrees
   vector<int> dof_len, dof_ang;
@@ -366,6 +368,5 @@ void generate_structure(vector <double> &params, vector <state> &coordinates, do
   write_cell_file(cell_out, params, "optimized on " + p_name);
   cout << "Optimized cell written to " << cell_out << endl;
 
-  generate_elongated_cell(params, coordinates, Lx, Ly);
   E_INF = temp_E_INF;   // restore the hard-core cap disabled for the optimization
 }

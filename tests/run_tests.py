@@ -212,8 +212,10 @@ rejected({"temperature_in_transition_zone": "0"}, "must be a positive temperatur
 (BUILD / "bad.cell").write_text("2\n11.1 19.2\n0 0 90\n")
 rejected({"structure": "build/missing.cell"}, "cannot open the unit cell file")
 rejected({"structure": "build/bad.cell"}, "expected 2 molecules, the file ends after 1")
-# nSteps itself fits in an int, but nSteps x 264 particles does not
-rejected({"nSteps": "10000000"}, "iterations, which does not fit")
+# Iterations can exceed INT_MAX, but particle indices still have to fit.
+rejected({"uc_in_x": "65536", "uc_in_y": "65536"}, "too many molecules")
+(BUILD / "oversized.cell").write_text("4294967296\n11.1 19.2\n")
+rejected({"structure": "build/oversized.cell"}, "too many molecules")
 
 print("== [10/10] pair virials and MC updates ==", flush=True)
 compile_cpp(TESTS / "test_virial.cpp", BUILD / ("test_virial" + EXE),

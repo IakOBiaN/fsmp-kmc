@@ -23,8 +23,6 @@ KSI_PLATEAU_END = 9.0
 KSI_GAS = 11.0
 KSI_EDGE = 16.0
 
-ENGINE_BUFFER = 5000   # vector<state> coordinates in program_body.cpp
-
 
 @dataclass
 class SimCellSpec:

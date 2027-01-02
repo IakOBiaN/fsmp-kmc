@@ -421,6 +421,22 @@ static void check_statistics_regions()
     close_to(s.interface_pressure(), -6, 1e-12, "refresh gradients after field change");
 }
 
+static void check_simulation_size()
+{
+    static_assert(mc_iterations(10000000, 264) == 2640000000LL, "long MC run");
+    static_assert(mc_iterations(1000, 5000000) == 5000000000LL, "large balance window");
+
+    vector<double> params = {1, 11, 19, 0, 0, 90};
+    vector<state> c;
+    double lx, ly;
+    uc_in_x = 100; uc_in_y = 51;
+    generate_elongated_cell(params, c, lx, ly);
+    check(c.size() == 5100 && c.back().phi == 90, "cell above the old molecule limit");
+    uc_in_x = 2; uc_in_y = 2;
+    generate_elongated_cell(params, c, lx, ly);
+    check(c.size() == 4, "only the current cell's molecules are active");
+}
+
 static void check_updates()
 {
     read_forcefield("../samples/potentials/TMA_simple_2020_coarse_demo.v2.bin",
@@ -597,6 +613,7 @@ int main()
     check_trial_sampler();
     check_double_grid();
     check_statistics_regions();
+    check_simulation_size();
     check_updates();
     cout << "OK  pair virials, symmetry, grid boundaries and MC updates" << endl;
 }

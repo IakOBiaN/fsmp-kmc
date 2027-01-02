@@ -65,6 +65,10 @@ void read_cell_file(const string & path, vector<double> & params)
 	{
 		cell_error(path, 1, "the number of molecules must be a positive whole number");
 	}
+	if (count_d > INT_MAX)
+	{
+		cell_error(path, 1, "too many molecules for the engine's particle indices");
+	}
 	int count = (int)count_d;
 
 	stringstream sides(lines[1]);

@@ -13,6 +13,8 @@
 #pragma GCC diagnostic pop
 #include <float.h>
 #include <climits>
+#include <cstdint>
+#include <new>
 #include <string>
 #include "version.h"
 using namespace std;

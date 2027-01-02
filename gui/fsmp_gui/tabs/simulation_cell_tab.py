@@ -26,7 +26,7 @@ from .. import theme
 from ..glyph import fallback_glyph, model_glyph
 from ..gridview import GridView
 from ..project import Project
-from ..simcell import (ENGINE_BUFFER, KSI_CRYSTAL, KSI_EDGE, KSI_GAS,
+from ..simcell import (KSI_CRYSTAL, KSI_EDGE, KSI_GAS,
                        KSI_PLATEAU, KSI_PLATEAU_END, SimCellSpec,
                        lambda_profile, tile_unit_cell, u_profile)
 
@@ -338,11 +338,8 @@ class SimulationCellTab(QWidget):
         crystal = (len(uc["molecules"]) / (uc["cell_x"] * uc["cell_y"])
                    * 1.0e26 / N_A)
         overall = n / (layout.lx * layout.ly) * 1.0e26 / N_A
-        warn = ("" if n <= ENGINE_BUFFER else
-                f"  <span style='color:{theme.DANGER}'>&gt; engine buffer "
-                f"{ENGINE_BUFFER}</span>")
         self.info.setText(
-            f"{n} molecules{warn}<br>"
+            f"{n} molecules<br>"
             f"box {layout.lx:.1f} × {layout.ly:.1f} Å, crystal slab "
             f"{layout.slab_x:.1f} Å<br>"
             f"density {overall:.4f} µmol/m² (crystal {crystal:.4f})")

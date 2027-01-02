@@ -33,10 +33,6 @@ this file says what is intended today, not what is promised.
   takes a share of the stress that the pressure bookkeeping would have to
   gain. What it buys is registry, a physical reason to prefer one site over
   another where the stabilization mask is only a numerical one.
-- **64-bit iteration counters.** Monte Carlo steps times particles currently
-  has to fit in a 32-bit integer, which caps a run at a few million steps for
-  a few hundred molecules. The engine refuses such a run instead of
-  overflowing, but the ceiling itself should go.
 - **More worked examples** reproducing published systems, in the same
   open-and-run form as the bundled quickstart.
 
